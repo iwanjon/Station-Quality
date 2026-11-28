@@ -212,7 +212,8 @@ disk, so "View Image" falls back to a placeholder for most stations.
 
 ## Environment variables
 
-Never print or commit secret values. `.gitignore` has `.env*`, so a new example file needs `git add -f`.
+Never print or commit secret values. `.gitignore` excludes `.env*` and `*.env` except names ending
+in `.env.example`; keep only placeholders in those.
 
 | File | Keys |
 |---|---|
