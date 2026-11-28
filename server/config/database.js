@@ -8,7 +8,9 @@ const dbConfig = {
   database: process.env.MYSQL_NAME || process.env.DB_NAME || 'station_quality_control',
   waitForConnections: true,
   connectionLimit: 10,
-  queueLimit: 0
+  queueLimit: 0,
+  // A request value that is an object must never be expanded into `column = value` SQL.
+  stringifyObjects: true
 };
 
 const pool = mysql.createPool(dbConfig);

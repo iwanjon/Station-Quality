@@ -16,7 +16,8 @@
     "db:reset": "npm run migrate:reset && npm run seed:force",
     "db:fresh": "npm run db:reset",
     "dbt": "node scripts/db-setup.js --migrate-only=false",
-    "debug": "nodemon --inspect server.js"
+    "debug": "nodemon --inspect server.js",
+    "admin:create": "node scripts/create-admin.js"
   },
   "keywords": [],
   "author": "",

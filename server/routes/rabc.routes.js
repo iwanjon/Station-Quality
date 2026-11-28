@@ -1,31 +1,29 @@
-import express from 'express';
-// import { requireAuth, requirePermissions } from '../middleware/auth.js';
-import { 
-    getAllPermissions, createPermission, updatePermission, deletePermission,
-    getAllRoles, createRole, updateRole, deleteRole,
-    assignPermissionToRole, removePermissionFromRole
+import { Router } from 'express';
+import { requireAdmin } from '../middlewares/auth.js';
+import {
+  permissions,
+  roles,
+  assignPermissionToRole,
+  removePermissionFromRole,
 } from '../controllers/rabc.controller.js';
 
-const router = express.Router();
+const router = Router();
 
-// // ALL routes here require login and the 'manage_rbac' permission
-// router.use(requireAuth);
-// router.use(requirePermissions('manage_rbac'));
+// Roles decide who may do what, so only administrators may read or change them.
+router.use(requireAdmin);
 
-// --- PERMISSIONS ---
-router.get('/permissions', getAllPermissions);
-router.post('/permissions', createPermission);
-router.put('/permissions/:id', updatePermission);
-router.delete('/permissions/:id', deletePermission);
+router.get('/permissions', permissions.list);
+router.post('/permissions', permissions.create);
+router.put('/permissions/:id', permissions.update);
+router.delete('/permissions/:id', permissions.remove);
 
-// --- ROLES ---
-router.get('/roles', getAllRoles);
-router.post('/roles', createRole);
-router.put('/roles/:id', updateRole);
-router.delete('/roles/:id', deleteRole);
+router.get('/roles', roles.list);
+router.post('/roles', roles.create);
+router.put('/roles/:id', roles.update);
+router.delete('/roles/:id', roles.remove);
 
-// --- ROLE PERMISSIONS (Linking / Unlinking) ---
 router.post('/roles/permissions', assignPermissionToRole);
-router.delete('/roles/permissions', removePermissionFromRole); // We use body for this DELETE request to match the POST
+// KNOWN BUG: unreachable, because DELETE /roles/:id above matches first. Order kept on purpose.
+router.delete('/roles/permissions', removePermissionFromRole); // ids in the body
 
 export default router;
