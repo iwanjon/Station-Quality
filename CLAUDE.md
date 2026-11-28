@@ -1,0 +1,533 @@
+# CLAUDE.md
+
+Guidance for Claude Code and developers working in this repository.
+
+## Project
+
+Station Quality Control: a dashboard for BMKG (Indonesia) seismic stations. It shows station
+metadata and maps, daily data quality, availability, latency, PSD and signal images, instrument
+response history, and per-station documents and photos.
+
+Domain terms (kept in Indonesian in code and schema): `stasiun` station, `kode_stasiun` station
+code, `jaringan` network group, `net` FDSN network (`IA`, `II`), `provinsi` province, `upt`
+operating unit responsible for stations, `lintang`/`bujur`/`elevasi` lat/lon/elevation.
+Quality results from the upstream API are `Baik` / `Cukup Baik` / `Buruk`.
+Station `status` is `aktif`, `nonaktif` or `dismantled`.
+
+## Layout
+
+**`client/` and `server/` are the main project.** `history_app/` is an additional backend that
+still matters. The Django admin is **out of scope until the owner says otherwise**.
+
+| Path | What it is | Port |
+|---|---|---|
+| `client/` | React 19, TypeScript, Vite 7, Tailwind 4 | 5173 |
+| `server/` | Express 5 API (ESM), MySQL, Redis, PM2 scheduler | 5000 |
+| `history_app/` | FastAPI service: station inventory from BMKG FDSN via ObsPy | 8000 |
+| `privat_dashboard/adminpanel/` | Django admin over the same MySQL schema (skip for now) | |
+| root `*.py`, `test_station.csv` | One-off import helpers and a CSV import sample | |
+
+```
+browser -> client -> server (Express) -> MySQL, Redis
+                          |-> QC API (API_BASE_URL): QC detail/summary, availability, latency, PSD/signal images
+                          |-> SLMON JSON feed (SLMON_URL)
+                          '-> history_app -> BMKG FDSN (geof.bmkg.go.id), writes stasiun_history + response plots
+```
+
+The sidebar also links to two separate apps (equipment inventory, waveform viewer) through
+`VITE_INVENTARIS_ALAT_URL` (local: 8080) and `VITE_WAVEFORM_VIEWER_URL` (local: 5174).
+
+`readme.md`, `server/readme.md`, `client/README.md` and `.github/copilot-instructions.md` are
+outdated or template text (they mention CRA, port 3000, no auth). Trust the code and this file.
+
+## Local setup (default configuration)
+
+Windows 11. Set by the owner on 2026-11-28.
+
+| Item | Value |
+|---|---|
+| Database engine | MySQL 8.0 on `localhost:3306` |
+| Database | `station_quality_control_25_06_2026` for **every backend** |
+| MySQL login | user `root`, password `admin` (local development only; same as `docker-compose.yml`) |
+| Express | port 5000 |
+| history_app | port 8000 |
+| React client | port 5173 |
+| Redis | not running; the server works without it |
+| App test account | `user01`, currently role `staff`. Password is not stored in the repo; ask the owner |
+
+The database name lives in `server/.env` (`MYSQL_NAME`), `history_app/.env`
+(`SQLALCHEMY_DATABASE_URL`) and `privat_dashboard/adminpanel/.env` (`DATABASE_URL`). **Change all
+of them together, and update `history_app` `INV_URL` to match** (see the data-loss trap below).
+
+Start the three services, each in its own terminal:
+
+```powershell
+cd server;      npm run dev
+cd history_app; conda activate py313; uvicorn main:app --reload --port 8000
+cd client;      npm run dev
+```
+
+Open http://localhost:5173. Health checks: `http://localhost:8000/healthy` and
+`http://localhost:5000/api/stasiun/public/recent-updates`.
+
+### Problems specific to this machine
+
+- **Large responses stall through the dev proxy.** Dashboard, availability and other pages can sit
+  loading forever. Cause: on this PC, a large localhost response sent with `Connection: close`
+  never delivers its last few KB. It reproduces with a bare Python or Node server (Node 22 and 24),
+  so it is not project code. AVG Antivirus is installed and is the first suspect (unconfirmed).
+  Keep-alive requests never stalled. Workaround, tested as a runtime override but **not yet applied**
+  to `vite.config.ts`:
+
+  ```ts
+  import http from 'node:http'
+  // server.proxy['/api']
+  { target: 'http://localhost:5000', changeOrigin: true, agent: new http.Agent({ keepAlive: true }) }
+  ```
+
+- Vite uses about 75% of a CPU core while idle because `server.watch.usePolling` (100 ms) also
+  polls `public/plot`. With polling off it is near zero. Polling does not cause the stalls.
+- Scripts calling `http://localhost` can wait about 2 s per new connection (IPv6 tried first).
+  Prefer `127.0.0.1` in test tooling.
+
+## Commands
+
+### server (run from `server/`)
+
+```bash
+npm install
+npm run dev              # nodemon
+npm start
+npm run migrate          # needs DB_MIGRATE=true
+npm run seed             # needs DB_SEED=true
+node scripts/scheduler.js
+npm run admin:create -- <username>           # promote an existing user to administrator
+npm run admin:create -- <username> <email>   # create one; set ADMIN_PASSWORD (12+ characters)
+```
+
+Destructive, do not run without explicit approval:
+
+- `npm run db:reset` / `db:fresh` / `migrate:reset`: drops every table, including users and Django tables.
+- `npm run dbt` (`scripts/db-setup.js`) and `migrate.js --recreate-db`: **drop the whole database**.
+
+### client (run from `client/`)
+
+```bash
+npm install
+npm run dev
+npm run build:vite       # bundle without type check
+npm run build            # tsc -b && vite build
+npm run lint
+```
+
+### Python: conda envs
+
+| Code | Conda env | Python | State on 2026-11-28 |
+|---|---|---|---|
+| `history_app/` | `py313` | 3.13 | ready; satisfies all of `requirements.txt` |
+| `privat_dashboard/adminpanel/` | `django314` | 3.14 | ready (Django 6.0.3, django-environ, mysqlclient, bcrypt) |
+| root `*.py` and ad hoc tooling | `py313` | 3.13 | ready |
+
+Interpreters are at `C:\Users\AXIOO\miniconda3\envs\<env>\python.exe`. Do not use base. Ask before
+installing packages. A `history-app` env also exists but is empty and not used.
+
+#### history_app
+
+```powershell
+cd history_app           # required: imports, .env and static/ are cwd-relative
+conda activate py313
+uvicorn main:app --reload --port 8000
+
+# cron-style maintenance scripts (they call the running services over HTTP)
+python station_history_filler.py --config <env file with RANGE=start:end>
+python station_update_accelero.py --config <env file with RANGE=start:end>
+python station_quality_filler.py --config <env file>
+python station_location_correction.py
+python update_slmon_digitizer.py            # --config defaults to .env_update_slmon
+```
+
+`py313` is a large shared env with SQLAlchemy 1.4. Most requirements are unpinned, so a fresh
+install (including the Docker build) can resolve newer major versions such as SQLAlchemy 2.x. Keep
+code compatible with both, and do not upgrade packages in `py313` without asking.
+
+#### privat_dashboard (Django admin, skip for now)
+
+`conda activate django314`, then `python manage.py check` (passes). `settings.py` forces the
+`/private/admin` prefix for the production proxy, so plain `runserver` is expected to break
+redirects (not tried). No requirements file; `db_manager` models are `managed = False`.
+
+### Docker
+
+`docker-compose up -d --build` starts MySQL 8, Redis, `server-app`, `history-app` and `client`.
+See "Docker caveats" before relying on it.
+
+## Test status (2026-11-28)
+
+There is no test suite in the repo. The results below come from temporary scripts that were run
+against the live local services and are not committed.
+
+The server refactor was checked by running the old and new code side by side (219 requests, with
+and without a fake Redis, against a scratch database and fake upstreams): no differences in status,
+headers, bodies, upstream calls, cache calls, database rows or files written. Three deliberately
+planted changes were all detected. `scripts/` was not touched. Log output did change (duplicate and
+debug lines removed).
+
+The S1-S5 fixes passed 64 checks on a scratch database (each attack refused, legitimate use still
+working). Compared with the server before the fixes, the only differences were invalid requests now
+answering 400 (previously 500) and 404 for deleting a photo that is not listed.
+
+| Area | Result |
+|---|---|
+| Express anonymous, auth and read endpoints | Work, except documents and history-by-station-id (bugs below) |
+| Express writes (station update, photo upload/delete, CSV import, register, roles, permissions) | Work, except documents, the cases under "Known bugs" and removing a role permission |
+| Permission checks | `staff` gets 403 on station and history update, registration and roles; import, photos and documents are open to `staff` |
+| `history_app` reads, `/stations/process` | Work |
+| `history_app` history upsert (sample inventory in place of FDSN) | Works; a second run adds no duplicates |
+| History update, location and accelerometer refresh with live FDSN | **Fail**: BMKG returns HTTP 523 (origin unreachable) and redirects http to https |
+| Client routes in headless Edge, login and logout | All routes render; data pages can stall on the dev proxy (see above) |
+| `npm run build` (`tsc -b && vite build`) | Works since the client refactor (it failed on 38 type errors before) |
+| `npm run lint` | Runs (config fixed), reports 34 errors and 6 warnings, mostly `any` and React hook rules; 118 problems before the refactor |
+
+The client was refactored on 2026-11-28 and checked by building the old and new code and driving
+both in headless Edge against the same recorded API data: 168 steps over every route and most
+interactions, plus 54 click-outside steps. No differences in page content (ignoring whitespace in
+map marker HTML), screenshots, API requests, downloads, dialogs, storage or console errors. Writes
+were never forwarded to the real server. The switched-off charts in
+`components/station-detail/StationTimeSeries.tsx` were not exercised.
+
+Not tested: scheduler, filler scripts, `registerBulk`, Django admin, Docker.
+
+Data observations: `/api/latency/history/7days` is empty because `latency_history` ends 2026-06-24
+(scheduler not running). Only 27 of about 9,200 history rows have their response image on this
+disk, so "View Image" falls back to a placeholder for most stations.
+
+### Testing safely
+
+- Before any history update, confirm `INV_URL` equals the `metadata_XML_path` row.
+- For write tests, copy `stasiun` and `stasiun_history` into temporary tables, restore afterwards,
+  and compare `CHECKSUM TABLE` before and after. Use a temporary user (set `role_id = 1` directly
+  if admin is needed) and delete it.
+- Without Redis, one visit to Station Quality or Station Performance sends a site-detail request to
+  the upstream API for every station (over 1,000 in dev). Avoid repeating it needlessly.
+
+## Environment variables
+
+Never print or commit secret values. `.gitignore` has `.env*`, so a new example file needs `git add -f`.
+
+| File | Keys |
+|---|---|
+| `server/.env` | `MYSQL_HOST/USER/PASS/NAME`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN` |
+| `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL` |
+| `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, plus the filler script URLs |
+| `privat_dashboard/adminpanel/.env` | `DEBUG`, `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS` |
+
+Local `HISTORY_APP` and `HISTORY_APP_FORWARD` are `http://localhost:8000`, and
+`HISTORY_APP_STATION_HISTORY_PATH` is `stasiun_history`. `server/.env.example` omits those two
+path keys and `JWT_SECRET`; history update endpoints throw if the paths are unset. Vite warns that
+`NODE_ENV=production` in `client/.env` is unsupported.
+
+## Server architecture
+
+`server.js` loads `app.js`. Refactored 2026-11-28 with no intended change in behaviour.
+
+| Folder | Holds |
+|---|---|
+| `routes/` | URL to handler wiring only (small proxy routes keep their few lines of logic) |
+| `controllers/` | Request validation and responses |
+| `services/` | Logic without Express: upstream calls, CSV import, availability maths, reference lookup, document storage |
+| `queries/` | Shared station SQL |
+| `middlewares/` | `auth.js`, `uploads.js` (all multer setup) |
+| `config/` | `env.js` (shared settings), `database.js` (`mysql2` pool), `redisClient.js` |
+| `utils/` | `cacheHelper.js`, `response.js`, `dates.js`, `logger.js`, `pathHelper.js`, `validators.js` |
+
+Raw SQL, no ORM. `scripts/` (cron, migrate, seed) has **not** been refactored yet.
+
+Rules for new code:
+
+- Failure responses go through `sendFailure(res, status, message, extra)`.
+- Cache with `cached(key, ttl, fetcher)`; use `readCache`/`writeCache` only when the response
+  differs between hit and miss.
+- Call the upstream API through `apiGet` / `apiGetJson`.
+- Add shared settings to `config/env.js` instead of reading `process.env` in several places.
+- A router whose parameters reach an upstream URL must call `validateUpstreamParams(router)`;
+  add new parameter names to `middlewares/validateParams.js` and encode segments with `toPath`.
+- Never put request property names into SQL. A new `stasiun` column must be added to
+  `EDITABLE_COLUMNS` in `services/stationUpdate.service.js`, or updating it is refused.
+- Accept uploads by content (`utils/imageType.js`), never by client MIME type or file name.
+- Comments marked `SECURITY` or `KNOWN BUG` are deliberate leftovers; IDs refer to
+  `docs/security-performance-review.md`.
+
+**Auth.** `POST /api/user/login` sets an 8h JWT in an httpOnly cookie `token`.
+**Mount order in `app.js` is the access control**: everything mounted before
+`app.use(requireAuth)` is anonymous, everything after needs the cookie (unknown paths also 401).
+
+| Anonymous | Authenticated |
+|---|---|
+| `/api/user/{login,logout}` | `/api/qc/*` (detail, summary, site detail, PSD/signal images) |
+| | `/api/stasiun/*` (read, update, CSV import, photos, documents) |
+| `/api/stasiun/public[/sensor,/active,/recent-updates]` | `/api/station-history/*` |
+| `/api/history/public`, `/api/qc/public/summary/:date`, `/api/image/public/*` | `/api/availability[/:code]` |
+| `/api/availability/public`, `/api/latency/history/7days` | `/api/metadata/latency/:sta/:channel`, `/api/signal/*` |
+| `/api/dashboard/slmon/laststatus`, `/uploads/*` | **Administrator only:** `/api/rabc/*` (roles and permissions, spelled `rabc`) and `/api/register/public/{register,registerBulk}` (path name is historical) |
+
+`/api/history/public` returns every history row (about 13.7 MB).
+
+**Permissions.** `requirePermissions(name, requireAll)` in `middlewares/auth.js` lets role names
+`admin`/`superadmin`/`administrator` through, otherwise checks `role_permissions`. It is applied
+only to `PUT /api/stasiun/:code` and `PUT /api/station-history/station/:id`. Seeds create roles
+`administrator` (1) and `staff` (2) and 30 permissions, but no `role_permissions` and no users.
+`requireAdmin` (same names, checked against the user's current row) guards registration and
+`/api/rabc`. Registration assigns role 2; use `npm run admin:create` for administrators. **As of
+2026-11-28 the local database has no administrator** (`user01` is `staff`).
+Per-UPT station filtering exists only as commented-out code.
+
+**Caching.** Redis is optional; without it requests go upstream. All access goes through
+`utils/cacheHelper.js`, except the TTL-aware logic in `fetchQCSummary`. The QC controller caches on
+top of the service cache under different key names. TTLs: SLMON 60s, availability 30min, QC and
+latency 1h, site detail 24h. Station edits do not invalidate keys.
+
+**Uploads.** Photos go to `public/uploads/`; paths are stored comma-separated in
+`stasiun.photo_shelter`. Documents (10 MB, extension + MIME allowlist) go to `storage/documents/`
+under UUID names with rows in `documents`. Follow `documents.controller.js` for new file code: it
+confines paths to the storage root.
+
+**Scheduler** (`scripts/scheduler.js`, separate PM2 app; not started by `npm run dev`). Runs both
+tasks at boot and daily at 14:00 Asia/Jakarta:
+
+- availability: stores yesterday's per-station mean in `availability` (ignores zero channels; the
+  live `/api/availability` endpoint includes them, and reads the upstream API, not this table).
+- latency: calls its own server at hardcoded `localhost:5000`, appends to `latency_history` on
+  every run including each restart.
+
+It calls `process.exit(1)` after exhausted retries and PM2 has `autorestart: false`, so one bad
+boot stops the cron until someone restarts it. `scripts/deleteHistoryLatency.js` is empty; there
+is no retention.
+
+**Logging.** Winston writes `../app.log` relative to cwd (repo root when run from `server/`).
+Much code still uses `console.log`.
+
+**Conventions.** ESM with `.js` import extensions. Newer endpoints return
+`{ success, data, message }`; older ones (for example `GET /api/stasiun`) return raw arrays, so
+check the caller before changing a shape. User-facing messages are mostly Indonesian.
+
+**CSV import** splits on bare commas (quoted commas break it) and requires every header in
+`expectedHeaders`, including `is_sample`. Unknown province, UPT and network names are fuzzy
+matched, then auto-created.
+
+## Client architecture
+
+Entry is `main.tsx` -> `routes/index.tsx`. Pages are in `src/pages/`.
+
+| Folder in `src/` | Holds |
+|---|---|
+| `components/` | Shared widgets (`DataTable`, `TableFilters`, `StationSelect`, ...) |
+| `components/<page>/` | Parts, types and helpers of one page (`dashboard`, `station-map`, `station-quality`, `station-daily`, `station-detail`, `station-availability`) |
+| `components/map/` | Leaflet pieces used by several pages |
+| `hooks/` | `useStationCodes`, `useClickOutside` |
+| `utilities/` | HTTP client and pure helpers |
+| `types/` | Types shared across pages |
+
+Reuse before writing new code: `downloadCsv`/`downloadUrl` (`utilities/download.ts`), `toCsv`,
+`getPhotoArray`/`getPhotoUrl`, `findAvailabilityRange`, `getColumnVisibilityOptions`,
+`triangleIcon` (`utilities/mapIcons.ts`), `OsmTileLayer`, `StationSelect`, `useStationCodes`,
+`useClickOutside`.
+
+- Add routes in `routes/index.tsx`, inside `PersistentSidebarLayout`; the live sidebar is
+  `components/sidebar.tsx` (lowercase). Pages wrap themselves in `MainLayout`.
+- All HTTP goes through `utilities/AxiosServer.tsx` (`withCredentials`; a 401 logs out and
+  redirects to `/login`). Use full `/api/...` paths.
+- Base URL is empty in dev (Vite proxies `/api` to `localhost:5000`) and `VITE_SERVER_BASE_URL`
+  in production. Photo URLs (`utilities/photos.ts`) use `VITE_SERVER_BASE_URL` in dev too
+  (`/uploads` is not proxied).
+- `store/useAuthStore.ts` (persisted as `auth-storage`) holds only the user, never the token.
+  `ProtectedRoute` is a UI guard; real enforcement is on the server.
+- `/` (Dashboard) is outside `ProtectedRoute`, so it must call only anonymous endpoints, or
+  visitors get bounced to login.
+- State is mostly local `useState` plus `localStorage`/`sessionStorage` for filters.
+  `@tanstack/react-query` is installed but unused.
+- Tables use `@tanstack/react-table` via `DataTable` and `TableFilters`; maps use Leaflet; charts
+  use both Recharts and Chart.js.
+- Shared mappings: `utilities/siteQuality.ts`, `config/dropdownOptions.ts` (keep in step with DB values).
+- Do not declare components inside another component (see the StationDaily bug below).
+
+| Route | Page | Main data |
+|---|---|---|
+| `/` | Dashboard | anonymous endpoints: yesterday's QC and availability, stations, SLMON (polled every 30s) |
+| `/station-quality` | StationQuality | active stations, QC summary, site detail (one request per station) |
+| `/station-availability[/:stationCode]` | StationAvailability(Detail) | `/api/availability` (a 12-month range takes tens of seconds upstream) |
+| `/station-map` | StationMap | stations with sensors, CSV template and import |
+| `/station-map/:stationCode` | StationMapDetail | station, history, photos, documents; only the site section is editable |
+| `/station/:stationCode` | StationDetail | station list and `WebicorderSection` only (see below) |
+| `/station-daily/:stationCode` | StationDaily | daily QC, PSD/signal images (fetched as blobs) |
+| `/station-history/:stationCode` | StationHistory | history, PAZ, response plots, refresh |
+| `/station-performance` | StationPerformance | station table with links to the detail page |
+| `/performance-detail/:stationCode` | PerformanceDetail | static PNGs in `public/plot/` |
+
+Unfinished or disabled features:
+
+- StationDetail time-series charts are switched off at the client's request: they live in
+  `components/station-detail/StationTimeSeries.tsx` (with `ChartSlide` and `LazyLatencyChart`)
+  behind `SHOW_TIME_SERIES = false` in the page.
+- `WebicorderSection` is a placeholder labelled "Dummy": `WAVEFORM_IMAGE_BASE_URL` is empty and the
+  `/images/webicorder-sample*.png` files it falls back to are not in the repo, so every channel
+  shows "not available".
+- Location and shelter editing exist in `StationMapDetail`/`EditStationModal` but no button opens
+  them. The SC3ML and FDSNXML buttons only show an alert.
+
+Availability colour bands differ by page: Dashboard uses over 97 / 90-97 / 1-89 / 0; the
+availability pages use 97+ / 90-97 / 50-89 / under 50. Latency "OFF" is 30 minutes or more on the
+Dashboard map and 1 day or more in `/api/latency/history/7days`.
+
+`public/plot/` holds about 4,100 tracked PNGs (~600 MB), copied into every build. `.gitignore`
+ignores `**/public/**/*.png`, so new plots need `git add -f`.
+
+## history_app
+
+Run from its own directory. `main.py` mounts `routers/stasiun.py` and `routers/stasiun_history.py`
+plus `/static`; health check is `/healthy` (its `Root error` log line is deliberate). ObsPy parsing
+and plotting live in `core/save_to_db.py`. It has **no authentication**.
+
+History refresh: client -> `PUT /api/station-history/station/:stasiunId` -> FastAPI
+`PUT /stasiun_history/{code}` (204) -> FDSN fetch -> one JPG response plot per channel in
+`static/public/response/` -> upsert keyed on station, channel, sensor, digitizer, start date.
+`GET /api/station-history/:historyId/response` returns `HISTORY_APP_FORWARD` + `response_path`.
+
+- **Data-loss trap:** if `INV_URL` differs from the row in `metadata_XML_path`, the next history
+  PUT **deletes all `stasiun_history` rows for every station** and all response images. Check that
+  they match before triggering an update, especially after switching databases.
+- `INV_URL` is no longer used to fetch. `download_inventory_from_api` hardcodes the FDSN client
+  (`http://geof.bmkg.go.id`) and network `IA`, so `II` stations are not found. When the service is
+  unreachable the location and accelerometer endpoints return an unhandled 500.
+- `instrument_meta` returns positional lists; callers index them (`i[1]` channel, `i[8]` active).
+  It plots with ObsPy's own `Response.plot`; the `Custome_Response` subclass is unused.
+- A channel with no response stages raises outside any `try` and fails the whole station update.
+  `get_station_location` substitutes `0` for missing coordinates, which then get saved.
+- No Matplotlib backend is set. Plotting off the main thread on Windows printed Tk
+  "main thread is not in main loop" errors under the test client; `matplotlib.use("Agg")` would
+  avoid Tk.
+- Endpoints are `async` but do blocking network, plotting and DB work.
+- `alembic/` is stale (imports a `TodoApp` package). Do not use it.
+- `ignore/` and `test/` are untracked scratch areas.
+
+## Database
+
+MySQL 8, `utf8mb4_0900_ai_ci`, strict mode. **`server/migrations/*.sql` owns the schema.**
+SQLAlchemy (`history_app/models/models.py`) and Django (`db_manager/models.py`, `managed = False`)
+mirror it by hand and have drifted; update them when a column changes.
+
+Tables: `provinsi`, `upt`, `jaringan`, `stasiun`, `stasiun_history` (active when `end_date` is
+null), `availability`, `latency_history`, `metadata_XML_path`, `documents`, `roles`,
+`permissions`, `role_permissions`, `users` (bcrypt), `refresh_tokens` (unused), `migrations`,
+`seeders`, plus Django's `auth_*`/`django_*`.
+
+Snapshot of `station_quality_control_25_06_2026` (recheck before relying on it): 567 stations (546
+`aktif`, 11 `nonaktif`, 10 `dismantled`), about 9,300 history rows, 124,000 availability rows to
+2026-06-23, 137,000 latency rows to 2026-06-24, one user, no `role_permissions`. 14 stations lack a
+network group or UPT. `digitizer_komunikasi` holds free-text equipment names.
+
+**The schema stops at migration 010.** `documents` (012) does not exist and station coordinates are
+still `float` (011 not applied).
+
+Other dated copies on this machine (`..._22_06_2026`, `..._30_03_2026`) are not in use.
+
+How the migration runner behaves (`scripts/migrate.js`):
+
+- Without `--reset` it replays **every file every time**, logs and swallows statement errors, then
+  reports success. Read the output and verify the schema.
+- It splits on `;` and silently skips any chunk starting with `--`, so never put a comment line
+  directly before a statement, or a `;` inside a string or comment.
+- Add new files as `NNN_description.sql`. Seeders run once each, tracked in `seeders`.
+
+Known schema issues:
+
+- `stasiun_history.stasiun_id` has two foreign keys (`SET NULL` from 003, `CASCADE` from 004).
+- `latency_history` has no secondary index (about 600 rows per day) and the 7-day query filters on
+  `DATE(recorded_at)`. `availability` has no unique key on station and date.
+- Table `metadata_XML_path` is mixed case; Django maps `metadata_xml_path`. This works on Windows
+  and fails on Linux MySQL.
+
+The owner has said the databases are backed up and may be used. Restore what tests change, and
+confirm before schema changes or bulk deletes.
+
+## Docker caveats (from reading the config; not run)
+
+- `server-app` mounts `./server` at `/app`, but the image runs from `/usr/src/app`: code edits need
+  a rebuild, and `public/uploads` and `storage/documents` are not persisted.
+- No `.dockerignore` anywhere, so `.env` files and host `node_modules` are copied into images.
+- In the `client` container the Vite proxy target `localhost:5000` is the container itself.
+- `history_app` source is mounted read-only; `LOG_FILE_PATH` must be writable, and the DB URL must
+  use host `db`.
+- PM2 `watch: true` covers the server directory, so uploads will likely restart `web-server`.
+
+Production is served behind a path prefix (see the URL in `history_app/get_history_response.py`);
+CORS origins are listed in `server/app.js`.
+
+## Known bugs
+
+Reproduced on 2026-11-28:
+
+- Document endpoints return 500: the `documents` table is missing (migration 012).
+- `GET /api/station-history/station/:id` returns 500: `getStationHistoryById` selects columns that
+  do not exist.
+- `DELETE /api/rabc/roles/permissions` returns 500: `/roles/:id` is registered first and captures
+  it. Move the `/roles/permissions` routes above `/roles/:id`.
+- Saving the site edit form fails (400) for a station with no network group or UPT: the form sends
+  `''` as the name, which the server refuses.
+- The downloadable CSV template cannot be imported as is: its sample row has quoted commas, and the
+  column count is checked before the `is_sample` skip.
+- `/api/qc/site/detail/:code` returns 500 when upstream answers 404 (no site detail; 12 stations).
+- Uploading a file with a non-image MIME type as a photo returns 500 instead of 400.
+- StationDaily fetches each signal and PSD image many times (22 each in dev) because
+  `ChartGridSection` and `ImagePanel` are declared inside the component and remount on each render.
+- StationPerformance requests site detail for every station and never displays it.
+
+Found by reading the code:
+
+- `getAllStasiunWithSensor` picks the seismometer from `SHZ`/`BHZ` only, so `HHZ`-only stations show none.
+- `requirePermissions` returns 500, not 403, if the user's role no longer exists.
+- `FieldGuidelines` says unknown names make CSV import fail, while the server auto-creates them.
+- The shelter edit form (currently unreachable) offers only `installed`/`not_installed` for
+  `digitizer_komunikasi`. Fix before exposing it.
+- StationAvailability counts stations with no data as "Buruk" (under 50%) in the monthly chart.
+- Dashboard fetches 7-day latency history and never renders it.
+- `/placeholder-image.png`, the photo error fallback, does not exist. `ImageLoader` in StationDaily
+  never revokes its object URLs.
+
+## Security gaps (open; fix rather than copy)
+
+Findings, severities, performance measurements and fix order are in
+**`docs/security-performance-review.md`** (IDs S1-S13, P1-P10, C1-C10).
+
+Fixed on 2026-11-28, do not regress: S1 anonymous registration and open role management, S2 SQL
+injection in station update, S3 path traversal in photo delete, S4 forged upstream requests, S5
+executable uploads.
+
+**Leaked credential:** `history_app/Cek_Stat_Metadata.ipynb` and
+`privat_dashboard/Cek_Stat_Metadata.ipynb` commit a BMKG FDSN username and password. Do not copy
+it. It needs rotating, since removing the lines leaves it in git history.
+
+Open:
+
+- S6: CSV import, photo and document routes have no `requirePermissions` (any `staff` user can use them).
+- S7: tokens survive logout and account removal outside the admin routes; no login rate limit;
+  minimum password length 4; `JWT_SECRET` fallback; cookie `secure: false`.
+- S8: besides the credential above, an upstream token is committed in `client/.env.example`,
+  `server/.env.example` (`API_KEY`) and `docker-compose.yml`, and remains in git history. The server
+  code no longer contains it. `SIGNAL_UPSTREAM_*` currently repeat `API_BASE_URL` and `API_KEY`.
+- A deployment must define `SLMON_URL`, `SIGNAL_UPSTREAM_URL` and `SIGNAL_UPSTREAM_TOKEN`. Without
+  them the server starts with a warning, and the dashboard map or `/api/signal` fails.
+- S9: `history_app` is unauthenticated and Docker publishes its port.
+- S10: vulnerable dependencies (`npm audit`).
+- S11, S12: anonymous cache control and heavy endpoints; station IPs, database error text and
+  missing security headers.
+- S13: CSV formula injection in client exports.
+
+## Dead code
+
+Ignore and do not edit: `server/scripts/deleteHistoryLatency.js` (empty), `abc.py`,
+`fork test`, root `package.json`. The old copies in `client/` and `server/` were removed in the
+refactors.
+
+## Git
+
+`master` is the main branch; feature branches have been merged through `development`.
