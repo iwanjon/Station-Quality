@@ -25,8 +25,6 @@ const Router = () => {
       <Route path="/login" element={<Login />} />
 
       <Route element={<PersistentSidebarLayout />}>
-        {/* Dashboard tetap tidak dibungkus ProtectedRoute,
-            sesuai perilaku sebelumnya. */}
         <Route path="/" element={<Dashboard />} />
 
         <Route element={<ProtectedRoute />}>

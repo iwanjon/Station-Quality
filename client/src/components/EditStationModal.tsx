@@ -51,7 +51,7 @@ const EditStationModal = ({
       setError(null);
       setShowNewNetworkInput(false);
       setShowNewUptInput(false);
-      
+
       // Fetch reference data if needed
       if (fieldsToEdit.includes('jaringan') || fieldsToEdit.includes('upt_penanggung_jawab') || fieldsToEdit.includes('provinsi')) {
         fetchReferenceData();
@@ -123,7 +123,7 @@ const EditStationModal = ({
 
   const renderField = (field: string) => {
     const value = formData[field];
-    
+
     // Mapping untuk label yang konsisten dengan station detail
     const labelMapping: { [key: string]: string } = {
       lintang: 'Latitude',

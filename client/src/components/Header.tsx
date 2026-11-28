@@ -19,7 +19,7 @@ const Header = () => {
       minute: '2-digit',
       second: '2-digit'
     });
-    
+
     if (timeZone === 'UTC') {
       return `${timeString} UTC`;
     } else {
@@ -53,4 +53,3 @@ const Header = () => {
 };
 
 export default Header;
-

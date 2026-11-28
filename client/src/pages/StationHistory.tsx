@@ -354,8 +354,8 @@ const StationHistory = () => {
   const uniqueChannels = Array.from(new Set(historyData.map(item => item.channel).filter(Boolean))).sort();
 
   // Filter data based on selected channel
-  const filteredData = selectedChannel === 'all' 
-    ? historyData 
+  const filteredData = selectedChannel === 'all'
+    ? historyData
     : historyData.filter(item => item.channel === selectedChannel);
 
   if (loading) {
@@ -420,7 +420,7 @@ const StationHistory = () => {
                     Complete equipment history and configuration changes for station {stationCode}
                   </p>
                 </div>
-                
+
                 {/* Channel Filter */}
                 <div className="flex items-center gap-2">
                   <label htmlFor="channel-filter" className="text-sm font-medium text-gray-700">
@@ -611,7 +611,7 @@ const StationHistory = () => {
                           const dataStr = JSON.stringify(selectedPAZ.paz, null, 2);
                           const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
                           const exportFileDefaultName = `paz_${selectedPAZ.kode_stasiun}_${selectedPAZ.channel}_${new Date().toISOString().split('T')[0]}.json`;
-                          
+
                           const linkElement = document.createElement('a');
                           linkElement.setAttribute('href', dataUri);
                           linkElement.setAttribute('download', exportFileDefaultName);

@@ -15,6 +15,7 @@ import {
   ImageOff,
 } from "lucide-react";
 import axiosServer from "../utilities/AxiosServer";
+import { CHANNEL_PRIORITIES } from "../utilities/channels";
 
 interface WebicorderSectionProps {
   stationCode?: string;
@@ -38,14 +39,6 @@ const WAVEFORM_IMAGE_BASE_URL = "";
 
 // Additional accelerometer channels (Strong Motion: East, North, Vertical)
 const ACCELEROMETER_CHANNELS = ["HNE", "HNN", "HNZ"];
-
-// Standard 3-component groups for fallback if API returns empty
-const CHANNEL_PRIORITIES = [
-  ["SHE", "SHN", "SHZ"],
-  ["BHE", "BHN", "BHZ"],
-  ["HHE", "HHN", "HHZ"],
-  ["E", "N", "Z"],
-];
 
 /**
  * Builds the waveform image URL for a given station, date, and channel.

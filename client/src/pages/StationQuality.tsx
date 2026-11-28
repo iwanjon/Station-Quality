@@ -1,257 +1,28 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from "chart.js";
-import { Doughnut } from "react-chartjs-2";
 import MainLayout from "../layouts/MainLayout.tsx";
 import DataTable from "../components/DataTable.tsx";
 import TableFilters from "../components/TableFilters";
 import type { FilterConfig } from "../components/TableFilters";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
+import { MapContainer, Marker, Popup } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import L from "leaflet";
 import CardContainer from "../components/Card.tsx";
 import { Link } from "react-router-dom";
 import axiosServer from "../utilities/AxiosServer.tsx";
 import StatusBadge from "../components/StatusBadge";
 import dayjs from "dayjs";
-import { Calendar } from "lucide-react";
 import { SITE_QUALITY_MAP, getSiteQualityBadgeStyle } from "../utilities/siteQuality";
+import { triangleIcon } from "../utilities/mapIcons";
+import { MapResizeHandler } from "../components/map/MapResizeHandler";
+import { type QCSummary, type StationDataComplete, type StationMetadata } from "../components/station-quality/types";
+import { getColorByResult } from "../components/station-quality/status";
+import { MapLegend } from "../components/station-quality/MapLegend";
+import { QualityDonutChart } from "../components/station-quality/QualityDonutChart";
+import { downloadCsv } from "../utilities/download";
+import { OsmTileLayer } from "../components/map/OsmTileLayer";
 
 ChartJS.register(ArcElement, Tooltip, Legend);
-
-const STATUS_CONFIG: { [key: string]: { label: string; color: string; textColor: string } } = {
-  "Baik": { label: "Baik", color: "#22c55e", textColor: "text-white" },
-  "Cukup Baik": { label: "Cukup Baik", color: "#fb923c", textColor: "text-white" },
-  "Buruk": { label: "Buruk", color: "#ef4444", textColor: "text-white" },
-  "Mati": { label: "Mati", color: "#374151", textColor: "text-white" },
-  "No Data": { label: "No Data", color: "#374151", textColor: "text-white" },
-  "default": { label: "N/A", color: "#9ca3af", textColor: "text-white" },
-};
-
-interface QCSummary {
-  code: string;
-  quality_percentage: number | null;
-  result: string;
-}
-
-export interface StationDataComplete extends StationMetadata {
-  quality_percentage: number | null;
-  site_quality: string;
-  result: string;
-}
-
-export interface StationMetadata {
-  stasiun_id: number;
-  net: string;
-  id: number;
-  kode_stasiun: string;
-  lintang: number;
-  bujur: number;
-  elevasi: number;
-  lokasi: string;
-  provinsi: string;
-  upt_penanggung_jawab: string;
-  status: string;
-  tahun_instalasi_site: number;
-  jaringan: string;
-  prioritas: string;
-  keterangan: string | null;
-  accelerometer: string;
-  digitizer_komunikasi: string;
-  tipe_shelter: string | null;
-  lokasi_shelter: string;
-  penjaga_shelter: string;
-  result: string | null;
-}
-
-const triangleIcon = (color: string) =>
-  L.divIcon({
-    className: "",
-    html: `
-      <div style="
-        width: 0; height: 0; 
-        border-left: 6px solid transparent;
-        border-right: 6px solid transparent;
-        border-bottom: 12px solid ${color};
-        position: relative;
-      ">
-        <div style="
-          position: absolute; left: -7px; top: -1px;
-          width: 0; height: 0;
-          border-left: 7px solid transparent;
-          border-right: 7px solid transparent;
-          border-bottom: 14px solid #222;
-          z-index: -1;
-        "></div>
-      </div>
-    `,
-    iconSize: [14, 14],
-    iconAnchor: [7, 14],
-  });
-
-const getColorByResult = (result: string | null): string => {
-  return STATUS_CONFIG[result || "default"]?.color || STATUS_CONFIG.default.color;
-};
-
-const MapLegend = () => {
-  const legendItems = [
-    { label: "Baik", color: STATUS_CONFIG["Baik"].color },
-    { label: "Cukup Baik", color: STATUS_CONFIG["Cukup Baik"].color },
-    { label: "Buruk", color: STATUS_CONFIG["Buruk"].color },
-    { label: "Mati", color: STATUS_CONFIG["Mati"].color },
-  ];
-
-  return (
-    <div className="absolute bottom-5 left-5 z-[1000] bg-white/70 p-3 rounded-lg shadow-lg">
-      <h3 className="font-bold mb-2 text-sm">Keterangan</h3>
-      <ul>
-        {legendItems.map((item) => (
-          <li key={item.label} className="flex items-center mb-1 text-xs">
-            <span
-              className="w-3 h-3 inline-block mr-2"
-              style={{
-                width: 0, height: 0,
-                borderLeft: '6px solid transparent',
-                borderRight: '6px solid transparent',
-                borderBottom: `12px solid ${item.color}`,
-              }}
-            ></span>
-            {item.label}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-};
-
-// [FIXED COMPONENT] 
-// 1. Added useMemo for 'dataForChart' to stabilize the object reference.
-// 2. Added useMemo for 'options'.
-// 3. Added a safety check for empty data to prevent initial render crashes.
-const QualityDonutChart = ({ data }: { data: StationDataComplete[] }) => {
-  const chartData = useMemo(() => {
-    // Categories standardized to Indonesian
-    const categories: { [key: string]: { count: number; color: string } } = {
-      "BAIK": { count: 0, color: STATUS_CONFIG["Baik"].color },
-      "CUKUP BAIK": { count: 0, color: STATUS_CONFIG["Cukup Baik"].color },
-      "BURUK": { count: 0, color: STATUS_CONFIG["Buruk"].color },
-      "MATI": { count: 0, color: STATUS_CONFIG["Mati"].color },
-    };
-
-    if (!data) return [];
-
-    data.forEach(station => {
-      const r = station.result;
-      if (r === "Baik") categories["BAIK"].count++;
-      else if (r === "Cukup Baik") categories["CUKUP BAIK"].count++;
-      else if (r === "Buruk") categories["BURUK"].count++;
-      else categories["MATI"].count++;
-    });
-
-    return Object.entries(categories).map(([label, { count, color }]) => ({
-      label: `${label} (${count})`,
-      count,
-      color,
-    }));
-  }, [data]);
-
-  const totalCount = useMemo(() => {
-    if (!data) return 0;
-    return data.length;
-  }, [data]);
-
-  const totalCountRef = useRef(totalCount);
-  totalCountRef.current = totalCount;
-
-  const dataForChart = useMemo(() => ({
-    labels: chartData.map(d => d.label),
-    datasets: [
-      {
-        label: 'Jumlah Stasiun',
-        data: chartData.map(d => d.count),
-        backgroundColor: chartData.map(d => d.color),
-        borderColor: '#ffffff',
-        borderWidth: 2,
-      },
-    ],
-  }), [chartData]);
-
-  const options = useMemo(() => ({
-    responsive: true,
-    maintainAspectRatio: false,
-    cutout: '70%',
-    plugins: {
-      legend: { position: 'bottom' as const, labels: { boxWidth: 15, padding: 15 } },
-    },
-  }), []);
-
-  // Plugin to render center total station count and description label dynamically
-  const centerTextPlugin = useMemo(() => ({
-    id: 'centerText',
-    afterDatasetsDraw: (chart: any) => {
-      const { ctx } = chart;
-      const meta = chart.getDatasetMeta(0);
-      if (!meta || !meta.data || !meta.data.length || !meta.data[0]) return;
-
-      const { x, y } = meta.data[0];
-      if (typeof x !== 'number' || typeof y !== 'number') return;
-
-      // Calculate total count directly from active chart dataset to avoid stale closure
-      const dataset = chart.data?.datasets?.[0];
-      const activeTotal: number =
-        dataset && Array.isArray(dataset.data)
-          ? dataset.data.reduce(
-              (sum: number, val: any) => sum + (Number(val) || 0),
-              0
-            )
-          : totalCountRef.current;
-
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      // 1. Render active filtered total station count
-      ctx.font = 'bold 28px Montserrat, sans-serif';
-      ctx.fillStyle = '#1e293b'; // slate-800
-      ctx.fillText(activeTotal.toLocaleString('id-ID'), x, y - 7);
-
-      // 2. Render descriptive label
-      ctx.font = '600 11px Montserrat, sans-serif';
-      ctx.fillStyle = '#64748b'; // slate-500
-      ctx.fillText('Total Stasiun', x, y + 14);
-
-      ctx.restore();
-    },
-  }), []);
-
-  // Fallback guard when no data matches active filter or data is empty
-  if (!data || data.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center h-full text-gray-400 text-xs text-center p-4">
-        <p className="font-semibold text-gray-500 mb-1">Tidak Ada Data</p>
-        <p>Tidak ada stasiun yang sesuai dengan filter.</p>
-      </div>
-    );
-  }
-
-  return <Doughnut data={dataForChart} options={options} plugins={[centerTextPlugin]} />;
-};
-
-const MapResizeHandler = ({ chartVisible }: { chartVisible: boolean }) => {
-  const map = useMap();
-
-  useEffect(() => {
-    const frameId = window.requestAnimationFrame(() => {
-      map.invalidateSize();
-    });
-
-    return () => {
-      window.cancelAnimationFrame(frameId);
-    };
-  }, [chartVisible, map]);
-
-  return null;
-};
 
 const StationQuality = () => {
   const [stationData, setStationData] = useState<StationMetadata[]>([]);
@@ -353,7 +124,7 @@ const StationQuality = () => {
       return {
         ...station,
         quality_percentage: summary ? summary.quality_percentage : null,
-        result: mappedResult, 
+        result: mappedResult,
         site_quality: siteQ,
       };
     });
@@ -383,13 +154,13 @@ const StationQuality = () => {
         upt_penanggung_jawab: { label: "UPT", type: "multi", options: getUniqueOptions("upt_penanggung_jawab") },
         jaringan: { label: "Jaringan", type: "multi", options: getUniqueOptions("jaringan") },
         provinsi: { label: "Provinsi", type: "multi", options: getUniqueOptions("provinsi") },
-        result: { label: "Kualitas Data", type: "multi", options: getUniqueOptions("result") }, 
+        result: { label: "Kualitas Data", type: "multi", options: getUniqueOptions("result") },
         site_quality: { label: "Kualitas Site", type: "multi", options: getSiteQualityOptions() },
       };
 
       setFilterConfig(dynamicFilterConfig);
     }
-  }, [allMergedData]); 
+  }, [allMergedData]);
 
   // --- FILTERING ---
   const filteredData = useMemo(() => {
@@ -399,7 +170,7 @@ const StationQuality = () => {
     if (activeFilterKeys.length > 0) {
       dataSource = dataSource.filter(station =>
         activeFilterKeys.every(key => {
-           const val = String(station[key as keyof StationDataComplete]); 
+           const val = String(station[key as keyof StationDataComplete]);
            return filters[key].includes(val);
         })
       );
@@ -443,14 +214,7 @@ const StationQuality = () => {
         .join(",")
     ).join("\n");
 
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(blob);
-    link.setAttribute("href", url);
-    link.setAttribute("download", `station_quality_${formattedDate}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(csvContent, `station_quality_${formattedDate}.csv`);
   };
 
   const columns: ColumnDef<StationDataComplete>[] = [
@@ -472,8 +236,8 @@ const StationQuality = () => {
     { accessorKey: "prioritas", header: "Prioritas", size: 90 },
     { accessorKey: "upt_penanggung_jawab", header: "UPT", size: 160 },
     {
-      accessorKey: "result", 
-      id: "result", 
+      accessorKey: "result",
+      id: "result",
       header: "Kualitas Data",
       size: 140,
       cell: ({ row }) => {
@@ -583,11 +347,8 @@ const StationQuality = () => {
                 zoomDelta={0.5}
                 className="w-full h-full rounded-lg"
               >
-                <MapResizeHandler chartVisible={chartVisible} />
-                <TileLayer
-                  attribution='&copy; <a href="https://osm.org/copyright">OSM</a>'
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
+                <MapResizeHandler trigger={chartVisible} />
+                <OsmTileLayer />
                 {stationPositions.map((station, idx) => (
                   <Marker
                     key={idx}

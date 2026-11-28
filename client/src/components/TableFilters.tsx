@@ -1,7 +1,8 @@
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useMemo } from "react";
 import { Filter, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
+import { useClickOutside } from "../hooks/useClickOutside";
 
 export type FilterType = "multi" | "date" | (string & {});
 
@@ -82,45 +83,17 @@ const TableFilters: React.FC<TableFiltersProps> = ({
   }, [filterConfig]);
 
   // 3. Click-outside listener for closing main panel (active in popover mode or when explicitly set)
-  useEffect(() => {
-    if (!shouldCloseOutside) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        mainFilterRef.current &&
-        !mainFilterRef.current.contains(event.target as Node)
-      ) {
-        setIsOpen(false);
-        setActiveSubDropdown(null);
-      }
-    };
-
-    if (isOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [isOpen, shouldCloseOutside]);
+  useClickOutside(
+    mainFilterRef,
+    () => {
+      setIsOpen(false);
+      setActiveSubDropdown(null);
+    },
+    shouldCloseOutside && isOpen
+  );
 
   // 4. Click-outside listener for closing active sub-dropdown
-  useEffect(() => {
-    const handleSubClickOutside = (event: MouseEvent) => {
-      if (
-        subDropdownRef.current &&
-        !subDropdownRef.current.contains(event.target as Node)
-      ) {
-        setActiveSubDropdown(null);
-      }
-    };
-
-    if (activeSubDropdown) {
-      document.addEventListener("mousedown", handleSubClickOutside);
-    }
-    return () => {
-      document.removeEventListener("mousedown", handleSubClickOutside);
-    };
-  }, [activeSubDropdown]);
+  useClickOutside(subDropdownRef, () => setActiveSubDropdown(null), Boolean(activeSubDropdown));
 
   // 5. Toggle a specific checkbox option
   const handleToggleOption = (fieldKey: string, optionValue: string) => {
@@ -506,7 +479,7 @@ const TableFilters: React.FC<TableFiltersProps> = ({
                         </label>
                         <DatePicker
                           selected={filters[key] || null}
-                          onChange={(date) =>
+                          onChange={(date: Date | null) =>
                             setFilters((prev) => ({ ...prev, [key]: date }))
                           }
                           className="border border-gray-300 rounded p-1.5 text-xs w-full focus:outline-none focus:border-blue-500"

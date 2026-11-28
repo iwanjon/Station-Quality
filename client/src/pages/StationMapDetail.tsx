@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate, useLocation, Link } from "react-router-dom";
 import MainLayout from "../layouts/MainLayout";
-import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
+import { MapContainer, Marker, Popup } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import marker2x from "leaflet/dist/images/marker-icon-2x.png";
@@ -26,6 +26,9 @@ import axiosServer from "../utilities/AxiosServer";
 import EditStationModal from "../components/EditStationModal";
 import PhotoUpload from "../components/PhotoUpload";
 import DocumentUploadModal from "../components/DocumentUploadModal";
+import { triangleIcon } from "../utilities/mapIcons";
+import { OsmTileLayer } from "../components/map/OsmTileLayer";
+import { getPhotoArray, getPhotoUrl } from "../utilities/photos";
 
 // Define StationData interface
 interface StationData {
@@ -73,34 +76,6 @@ L.Icon.Default.mergeOptions({
   iconUrl: marker,
   shadowUrl: markerShadow,
 });
-
-// Triangle icon function (same as quality page)
-const triangleIcon = (color: string) =>
-  L.divIcon({
-    className: "",
-    html: `
-      <div style="
-        width: 0; 
-        height: 0; 
-        border-left: 6px solid transparent; 
-        border-right: 6px solid transparent; 
-        border-bottom: 12px solid ${color};
-        position: relative;
-      ">
-        <div style="
-          position: absolute;
-          left: -7px; top: -1px;
-          width: 0; height: 0;
-          border-left: 7px solid transparent;
-          border-right: 7px solid transparent;
-          border-bottom: 14px solid #222;
-          z-index: -1;
-        "></div>
-      </div>
-    `,
-    iconSize: [14, 14],
-    iconAnchor: [7, 14],
-  });
 
 // Function to get color based on station status
 const getColorByStatus = (): string => {
@@ -151,7 +126,6 @@ const StationMapDetail = () => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [stationHistory, setStationHistory] = useState<StationHistory[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [showShelterInfo, setShowShelterInfo] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingSection, setEditingSection] = useState<string>('');
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
@@ -417,18 +391,7 @@ const StationMapDetail = () => {
   };
 
   // Helper functions for photo handling
-  const getPhotoArray = (photoString: string | null): string[] => {
-    if (!photoString) return [];
-    return photoString.split(',').filter(p => p.trim());
-  };
 
-  const getPhotoUrl = (photoPath: string) => {
-    if (photoPath.startsWith('http')) {
-      return photoPath;
-    }
-    const baseUrl = import.meta.env.VITE_SERVER_BASE_URL || 'http://localhost:5000';
-    return `${baseUrl}${photoPath}`;
-  };
 
   const formatDocumentDate = (date: string) => {
     return new Date(date).toLocaleDateString("id-ID", {
@@ -709,7 +672,6 @@ const StationMapDetail = () => {
             </div>
           </div>
 
-          
           {/* Station Information */}
           <div className="bg-white p-4 sm:p-6 rounded-2xl shadow-md mb-6">
             {/* Station Information Header */}
@@ -840,10 +802,7 @@ const StationMapDetail = () => {
                       zoom={17}
                       style={{ height: '100%', width: '100%' }}
                     >
-                      <TileLayer
-                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                      />
+                      <OsmTileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' />
 
                       <Marker
                         position={[station.lintang, station.bujur]}

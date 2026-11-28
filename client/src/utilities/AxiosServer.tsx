@@ -1,10 +1,3 @@
-//   }
-// );
-
-// export default axiosServer;
-
-
-
 import axios from 'axios';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -22,13 +15,12 @@ const axiosServer = axios.create({
     'Content-Type': 'application/json',
   },
   // CRITICAL: This allows Axios to send and receive httpOnly cookies
-  withCredentials: true, 
+  withCredentials: true,
 });
 
 // --- REQUEST INTERCEPTOR REMOVED ---
-// You no longer need a request interceptor because the browser 
+// You no longer need a request interceptor because the browser
 // automatically attaches the httpOnly cookie to every request!
-
 
 // --- RESPONSE INTERCEPTOR ---
 // This runs whenever a response is received
