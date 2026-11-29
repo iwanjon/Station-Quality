@@ -14,6 +14,7 @@ import { getHeatmapCellProps } from "../components/station-availability/heatmap"
 import { getDailyValuesForMonth, processStationData, getStationRowAverage } from "../components/station-availability/stationData";
 import { downloadCsv } from "../utilities/download";
 import { useClickOutside } from "../hooks/useClickOutside";
+import MonthPicker from "../components/MonthPicker";
 
 interface AvailabilityCacheEntry {
   apiResponse: APIResponse;
@@ -28,8 +29,12 @@ let memoryStationMetaMap: Map<string, StationMetadata> | null = null;
 let savedViewMode: ViewMode = "monthly";
 let savedDailyMonth: { year: number; month: number } | null = null;
 
+// Renamed from "stationAvailabilityDate" so that ranges saved by the old text inputs are ignored.
+const DATE_RANGE_KEY = "stationAvailabilityRange";
+
+/** The range chosen earlier in this tab, otherwise last month to this month. */
 function getInitialDateRange(): DateRange {
-  const saved = sessionStorage.getItem("stationAvailabilityDate");
+  const saved = sessionStorage.getItem(DATE_RANGE_KEY);
   if (saved) {
     try {
       return JSON.parse(saved);
@@ -39,25 +44,14 @@ function getInitialDateRange(): DateRange {
   }
 
   const today = new Date();
-  let endYear = today.getFullYear();
-  let endMonth = today.getMonth() - 1;
-  if (endMonth < 0) {
-    endMonth = 11;
-    endYear -= 1;
-  }
-
-  let startMonth = endMonth - 11;
-  let startYear = endYear;
-  if (startMonth < 0) {
-    startMonth += 12;
-    startYear -= 1;
-  }
+  // Month -1 rolls over to December of the previous year.
+  const lastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
 
   return {
-    startYear,
-    startMonth,
-    endYear,
-    endMonth,
+    startYear: lastMonth.getFullYear(),
+    startMonth: lastMonth.getMonth(),
+    endYear: today.getFullYear(),
+    endMonth: today.getMonth(),
   };
 }
 
@@ -127,7 +121,7 @@ const StationAvailability = () => {
   }, [selectedMonth, dailyMonth]);
 
   useEffect(() => {
-    sessionStorage.setItem("stationAvailabilityDate", JSON.stringify(selectedMonth));
+    sessionStorage.setItem(DATE_RANGE_KEY, JSON.stringify(selectedMonth));
   }, [selectedMonth]);
 
   // Fetch station metadata (Prioritas, UPT, Provinsi, Jaringan) for enriched filtering
@@ -673,6 +667,10 @@ const StationAvailability = () => {
     }
   };
 
+  // Later months have no data yet.
+  const today = new Date();
+  const currentMonth = { year: today.getFullYear(), month: today.getMonth() };
+
   return (
     <div className="min-h-screen flex flex-col bg-gray-50">
       <MainLayout>
@@ -687,62 +685,27 @@ const StationAvailability = () => {
               <div className="space-y-3">
                 <div className="space-y-2">
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-semibold text-gray-700">Dari:</label>
-                    <input
-                      type="month"
-                      value={`${selectedMonth.startYear}-${String(selectedMonth.startMonth + 1).padStart(2, "0")}`}
-                      max={`${selectedMonth.endYear}-${String(selectedMonth.endMonth + 1).padStart(2, "0")}`}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-
-                        const [year, month] = e.target.value.split("-").map(Number);
-                        const nextStartMonth = month - 1;
-
-                        if (
-                          year > selectedMonth.endYear ||
-                          (year === selectedMonth.endYear &&
-                            nextStartMonth > selectedMonth.endMonth)
-                        ) {
-                          return;
-                        }
-
-                        setSelectedMonth({
-                          ...selectedMonth,
-                          startYear: year,
-                          startMonth: nextStartMonth,
-                        });
-                      }}
-                      className="border border-gray-300 bg-white px-2 py-1.5 rounded text-xs w-full focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    <label htmlFor="availability-from" className="text-xs font-semibold text-gray-700">Dari:</label>
+                    <MonthPicker
+                      id="availability-from"
+                      value={{ year: selectedMonth.startYear, month: selectedMonth.startMonth }}
+                      max={{ year: selectedMonth.endYear, month: selectedMonth.endMonth }}
+                      onChange={({ year, month }) =>
+                        setSelectedMonth({ ...selectedMonth, startYear: year, startMonth: month })
+                      }
                     />
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-semibold text-gray-700">Sampai:</label>
-                    <input
-                      type="month"
-                      value={`${selectedMonth.endYear}-${String(selectedMonth.endMonth + 1).padStart(2, "0")}`}
-                      min={`${selectedMonth.startYear}-${String(selectedMonth.startMonth + 1).padStart(2, "0")}`}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-
-                        const [year, month] = e.target.value.split("-").map(Number);
-                        const nextEndMonth = month - 1;
-
-                        if (
-                          year < selectedMonth.startYear ||
-                          (year === selectedMonth.startYear &&
-                            nextEndMonth < selectedMonth.startMonth)
-                        ) {
-                          return;
-                        }
-
-                        setSelectedMonth({
-                          ...selectedMonth,
-                          endYear: year,
-                          endMonth: nextEndMonth,
-                        });
-                      }}
-                      className="border border-gray-300 bg-white px-2 py-1.5 rounded text-xs w-full focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    <label htmlFor="availability-to" className="text-xs font-semibold text-gray-700">Sampai:</label>
+                    <MonthPicker
+                      id="availability-to"
+                      value={{ year: selectedMonth.endYear, month: selectedMonth.endMonth }}
+                      min={{ year: selectedMonth.startYear, month: selectedMonth.startMonth }}
+                      max={currentMonth}
+                      onChange={({ year, month }) =>
+                        setSelectedMonth({ ...selectedMonth, endYear: year, endMonth: month })
+                      }
                     />
                   </div>
                 </div>

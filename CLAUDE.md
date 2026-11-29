@@ -331,7 +331,8 @@ Entry is `main.tsx` -> `routes/index.tsx`. Pages are in `src/pages/`.
 Reuse before writing new code: `downloadCsv`/`downloadUrl` (`utilities/download.ts`), `toCsv`,
 `getPhotoArray`/`getPhotoUrl`, `findAvailabilityRange`, `getColumnVisibilityOptions`,
 `triangleIcon` (`utilities/mapIcons.ts`), `OsmTileLayer`, `StationSelect`, `useStationCodes`,
-`useClickOutside`.
+`useClickOutside`, `MonthPicker`. Use `MonthPicker` instead of `<input type="month">`, which Firefox
+shows as a plain text box. Station Availability defaults to last month through this month.
 
 - Add routes in `routes/index.tsx`, inside `PersistentSidebarLayout`; the live sidebar is
   `components/sidebar.tsx` (lowercase). Pages wrap themselves in `MainLayout`.
