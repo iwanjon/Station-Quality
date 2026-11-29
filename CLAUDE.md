@@ -22,7 +22,7 @@ still matters. The Django admin is **out of scope until the owner says otherwise
 | Path | What it is | Port |
 |---|---|---|
 | `client/` | React 19, TypeScript, Vite 7, Tailwind 4 | 5173 |
-| `server/` | Express 5 API (ESM), MySQL, Redis, PM2 scheduler | 5000 |
+| `server/` | Express 5 API (ESM), MySQL through Sequelize 6, Redis, PM2 scheduler | 5000 |
 | `history_app/` | FastAPI service: station inventory from BMKG FDSN via ObsPy | 8000 |
 | `privat_dashboard/adminpanel/` | Django admin over the same MySQL schema (skip for now) | |
 | root `*.py`, `test_station.csv` | One-off import helpers and a CSV import sample | |
@@ -96,19 +96,24 @@ Open http://localhost:5173. Health checks: `http://localhost:8000/healthy` and
 
 ```bash
 npm install
-npm run dev              # nodemon
+npm run dev              # node --watch
 npm start
+npm test                 # all server tests (needs the database stas_dummy)
+npm run test:perf        # query counts and response times
+npm run test:all         # tests, performance and npm audit
 npm run migrate          # needs DB_MIGRATE=true
-npm run seed             # needs DB_SEED=true
+npm run migrate:status
+npm run seed             # needs DB_SEED=true; never changes existing rows
+npm run db:check         # models against the real tables
 node scripts/scheduler.js
 npm run admin:create -- <username>           # promote an existing user to administrator
 npm run admin:create -- <username> <email>   # create one; set ADMIN_PASSWORD (12+ characters)
 ```
 
-Destructive, do not run without explicit approval:
+Guides: `server/TESTING.md` and `server/DATABASE.md`. **`npm test` erases the test database**
+(`TEST_DB_NAME`, default `stas_dummy`). Run only one test command at a time.
 
-- `npm run db:reset` / `db:fresh` / `migrate:reset`: drops every table, including users and Django tables.
-- `npm run dbt` (`scripts/db-setup.js`) and `migrate.js --recreate-db`: **drop the whole database**.
+Changes the real schema, get approval first: `npm run migrate` and `npm run migrate:undo`.
 
 ### client (run from `client/`)
 
@@ -163,24 +168,24 @@ See "Docker caveats" before relying on it.
 
 ## Test status (2026-11-28)
 
-There is no test suite in the repo. The results below come from temporary scripts that were run
-against the live local services and are not committed.
+`server/` has a test suite (`server/tests/`, `node:test`). `client/` and `history_app/` have none;
+their results below come from temporary scripts that are not committed.
 
-The server refactor was checked by running the old and new code side by side (219 requests, with
-and without a fake Redis, against a scratch database and fake upstreams): no differences in status,
-headers, bodies, upstream calls, cache calls, database rows or files written. Three deliberately
-planted changes were all detected. `scripts/` was not touched. Log output did change (duplicate and
-debug lines removed).
+**ORM migration (2026-11-29).** All server SQL was replaced by Sequelize. Old and new servers were
+compared on a copy of the real data (182 requests, the scheduled tasks and the admin script): the
+only differences were `GET /api/station-history/station/:id` now working, one database error text,
+and unquoted file names in `Content-Disposition` (package update). Migrating a copy of the real
+database left all 25 existing tables unchanged. Single requests take about the same time, the
+latency report is about twice as fast, small requests under load are somewhat slower.
+Server tests: 127 pass, 9 `todo` (known gaps), 93% of lines run; 16 performance tests pass.
+`npm audit` reports nothing.
 
-The S1-S5 fixes passed 64 checks on a scratch database (each attack refused, legitimate use still
-working). Compared with the server before the fixes, the only differences were invalid requests now
-answering 400 (previously 500) and 404 for deleting a photo that is not listed.
+The server refactor and the S1-S5 fixes were verified earlier the same way.
+
+Earlier results (2026-11-28, before the ORM migration):
 
 | Area | Result |
 |---|---|
-| Express anonymous, auth and read endpoints | Work, except documents and history-by-station-id (bugs below) |
-| Express writes (station update, photo upload/delete, CSV import, register, roles, permissions) | Work, except documents, the cases under "Known bugs" and removing a role permission |
-| Permission checks | `staff` gets 403 on station and history update, registration and roles; import, photos and documents are open to `staff` |
 | `history_app` reads, `/stations/process` | Work |
 | `history_app` history upsert (sample inventory in place of FDSN) | Works; a second run adds no duplicates |
 | History update, location and accelerometer refresh with live FDSN | **Fail**: BMKG returns HTTP 523 (origin unreachable) and redirects http to https |
@@ -195,7 +200,7 @@ map marker HTML), screenshots, API requests, downloads, dialogs, storage or cons
 were never forwarded to the real server. The switched-off charts in
 `components/station-detail/StationTimeSeries.tsx` were not exercised.
 
-Not tested: scheduler, filler scripts, `registerBulk`, Django admin, Docker.
+Not tested: the cron timing of the scheduler, filler scripts, Django admin, Docker.
 
 Data observations: `/api/latency/history/7days` is empty because `latency_history` ends 2026-06-24
 (scheduler not running). Only 27 of about 9,200 history rows have their response image on this
@@ -204,9 +209,9 @@ disk, so "View Image" falls back to a placeholder for most stations.
 ### Testing safely
 
 - Before any history update, confirm `INV_URL` equals the `metadata_XML_path` row.
-- For write tests, copy `stasiun` and `stasiun_history` into temporary tables, restore afterwards,
-  and compare `CHECKSUM TABLE` before and after. Use a temporary user (set `role_id = 1` directly
-  if admin is needed) and delete it.
+- Server changes: use `npm test`, which works on the throwaway database only.
+- Other write tests against the real database: copy the tables first, restore afterwards, and
+  compare `CHECKSUM TABLE`. Use a temporary user and delete it.
 - Without Redis, one visit to Station Quality or Station Performance sends a site-detail request to
   the upstream API for every station (over 1,000 in dev). Avoid repeating it needlessly.
 
@@ -217,7 +222,7 @@ in `.env.example`; keep only placeholders in those.
 
 | File | Keys |
 |---|---|
-| `server/.env` | `MYSQL_HOST/USER/PASS/NAME`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN` |
+| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN` |
 | `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL` |
 | `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, plus the filler script URLs |
 | `privat_dashboard/adminpanel/.env` | `DEBUG`, `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS` |
@@ -229,19 +234,21 @@ path keys and `JWT_SECRET`; history update endpoints throw if the paths are unse
 
 ## Server architecture
 
-`server.js` loads `app.js`. Refactored 2026-11-28 with no intended change in behaviour.
+`server.js` loads `app.js`.
 
 | Folder | Holds |
 |---|---|
 | `routes/` | URL to handler wiring only (small proxy routes keep their few lines of logic) |
 | `controllers/` | Request validation and responses |
-| `services/` | Logic without Express: upstream calls, CSV import, availability maths, reference lookup, document storage |
-| `queries/` | Shared station SQL |
+| `services/` | Logic without Express: station reads, upstream calls, CSV import, availability and latency rules, reference lookup, document storage |
+| `models/` | Sequelize models and relations; import from `models/index.js` |
+| `migrations/`, `database/`, `seeders/data/` | Schema changes, migrator, seeder, schema check |
 | `middlewares/` | `auth.js`, `uploads.js` (all multer setup) |
-| `config/` | `env.js` (shared settings), `database.js` (`mysql2` pool), `redisClient.js` |
+| `config/` | `env.js` (shared settings), `database.js` (Sequelize), `redisClient.js` |
 | `utils/` | `cacheHelper.js`, `response.js`, `dates.js`, `logger.js`, `pathHelper.js`, `validators.js` |
+| `tests/` | `unit`, `database`, `integration`, `security`, `performance`, `helpers` |
 
-Raw SQL, no ORM. `scripts/` (cron, migrate, seed) has **not** been refactored yet.
+Sequelize ORM; the application has no hand written SQL.
 
 Rules for new code:
 
@@ -252,8 +259,14 @@ Rules for new code:
 - Add shared settings to `config/env.js` instead of reading `process.env` in several places.
 - A router whose parameters reach an upstream URL must call `validateUpstreamParams(router)`;
   add new parameter names to `middlewares/validateParams.js` and encode segments with `toPath`.
-- Never put request property names into SQL. A new `stasiun` column must be added to
-  `EDITABLE_COLUMNS` in `services/stationUpdate.service.js`, or updating it is refused.
+- Check request values with `isScalar` before using them in `where`: an array becomes `IN (...)`.
+- Never pass request property names as columns, or request values to `literal()` or
+  `sequelize.query()`. Never call `sequelize.sync()`.
+- Declare `DATETIME` columns written from text with `dateTimeText()` (`models/columns.js`);
+  `DataTypes.DATE` stores a date without a time several hours late.
+- A new column needs a migration and a model change; for `stasiun` also the column list in
+  `services/stationQuery.service.js` and, if editable, `EDITABLE_COLUMNS`.
+- A new route must be added to `tests/security/access.test.js`.
 - Accept uploads by content (`utils/imageType.js`), never by client MIME type or file name.
 - Comments marked `SECURITY` or `KNOWN BUG` are deliberate leftovers; IDs refer to
   `docs/security-performance-review.md`.
@@ -297,8 +310,8 @@ tasks at boot and daily at 14:00 Asia/Jakarta:
 
 - availability: stores yesterday's per-station mean in `availability` (ignores zero channels; the
   live `/api/availability` endpoint includes them, and reads the upstream API, not this table).
-- latency: calls its own server at hardcoded `localhost:5000`, appends to `latency_history` on
-  every run including each restart.
+- latency: calls its own server (`LATENCY_SOURCE_URL`, default `localhost:5000`), appends to
+  `latency_history` on every run including each restart.
 
 It calls `process.exit(1)` after exhausted retries and PM2 has `autorestart: false`, so one bad
 boot stops the cron until someone restarts it. `scripts/deleteHistoryLatency.js` is empty; there
@@ -413,9 +426,10 @@ History refresh: client -> `PUT /api/station-history/station/:stasiunId` -> Fast
 
 ## Database
 
-MySQL 8, `utf8mb4_0900_ai_ci`, strict mode. **`server/migrations/*.sql` owns the schema.**
-SQLAlchemy (`history_app/models/models.py`) and Django (`db_manager/models.py`, `managed = False`)
-mirror it by hand and have drifted; update them when a column changes.
+MySQL 8, `utf8mb4_0900_ai_ci`, strict mode. **`server/migrations/*.js` (Umzug) owns the schema**;
+`server/models/` describes it for the application. SQLAlchemy (`history_app/models/models.py`) and
+Django (`db_manager/models.py`, `managed = False`) mirror it by hand and have drifted; update them
+when a column changes. See `server/DATABASE.md`.
 
 Tables: `provinsi`, `upt`, `jaringan`, `stasiun`, `stasiun_history` (active when `end_date` is
 null), `availability`, `latency_history`, `metadata_XML_path`, `documents`, `roles`,
@@ -427,24 +441,19 @@ Snapshot of `station_quality_control_25_06_2026` (recheck before relying on it):
 2026-06-23, 137,000 latency rows to 2026-06-24, one user, no `role_permissions`. 14 stations lack a
 network group or UPT. `digitizer_komunikasi` holds free-text equipment names.
 
-**The schema stops at migration 010.** `documents` (012) does not exist and station coordinates are
-still `float` (011 not applied).
+**The local database has not been migrated yet.** It matches `001-baseline`; `npm run migrate`
+adds `documents`, two indexes and the `SequelizeMeta` table. Until then the document endpoints
+answer 500. The old `migrations` and `seeders` tables are unused.
 
 Other dated copies on this machine (`..._22_06_2026`, `..._30_03_2026`) are not in use.
-
-How the migration runner behaves (`scripts/migrate.js`):
-
-- Without `--reset` it replays **every file every time**, logs and swallows statement errors, then
-  reports success. Read the output and verify the schema.
-- It splits on `;` and silently skips any chunk starting with `--`, so never put a comment line
-  directly before a statement, or a `;` inside a string or comment.
-- Add new files as `NNN_description.sql`. Seeders run once each, tracked in `seeders`.
+`stas_dummy` belongs to the tests.
 
 Known schema issues:
 
-- `stasiun_history.stasiun_id` has two foreign keys (`SET NULL` from 003, `CASCADE` from 004).
-- `latency_history` has no secondary index (about 600 rows per day) and the 7-day query filters on
-  `DATE(recorded_at)`. `availability` has no unique key on station and date.
+- Databases from the old SQL files have two foreign keys on `stasiun_history.stasiun_id`
+  (`SET NULL` and `CASCADE`). New databases have only `CASCADE`.
+- `availability` has no unique key on station and date.
+- Station coordinates are `float`; the old, never applied file 011 (`DECIMAL`) was not ported.
 - Table `metadata_XML_path` is mixed case; Django maps `metadata_xml_path`. This works on Windows
   and fails on Linux MySQL.
 
@@ -468,9 +477,9 @@ CORS origins are listed in `server/app.js`.
 
 Reproduced on 2026-11-28:
 
-- Document endpoints return 500: the `documents` table is missing (migration 012).
-- `GET /api/station-history/station/:id` returns 500: `getStationHistoryById` selects columns that
-  do not exist.
+- Document endpoints return 500 on a database without the `documents` table (run `npm run migrate`).
+- Deleting a role that is in use succeeds, `administrator` included: `users.role_id` becomes null
+  and nobody keeps admin access (recover with `npm run admin:create`).
 - `DELETE /api/rabc/roles/permissions` returns 500: `/roles/:id` is registered first and captures
   it. Move the `/roles/permissions` routes above `/roles/:id`.
 - Saving the site edit form fails (400) for a station with no network group or UPT: the form sends
@@ -519,7 +528,7 @@ Open:
 - A deployment must define `SLMON_URL`, `SIGNAL_UPSTREAM_URL` and `SIGNAL_UPSTREAM_TOKEN`. Without
   them the server starts with a warning, and the dashboard map or `/api/signal` fails.
 - S9: `history_app` is unauthenticated and Docker publishes its port.
-- S10: vulnerable dependencies (`npm audit`).
+- S10: vulnerable dependencies in `client/` (`npm audit`; `server/` was clean on 2026-11-29).
 - S11, S12: anonymous cache control and heavy endpoints; station IPs, database error text and
   missing security headers.
 - S13: CSV formula injection in client exports.

@@ -18,6 +18,12 @@ are deployed. Code comments reference the IDs below.
 The client was later refactored without changing behaviour, so every client finding below is still
 open.
 
+**Update 2026-11-29.** The server now uses the Sequelize ORM and has a test suite. S10 is fixed for
+the server (`npm audit` reports nothing; the client is unchanged), P6 is fixed (index and range
+condition) and P9 is mostly fixed (the import check and the availability task use one query). File
+names below that mention `queries/` or SQL describe the code before this change. Open findings are
+written as `todo` tests in `server/tests/security/known-gaps.test.js`.
+
 ## Summary
 
 | ID | Severity | Finding | Evidence | Status |
@@ -31,11 +37,12 @@ open.
 | S7 | High | Weak session and password handling | Reproduced / Code | Open |
 | S8 | High | Secrets committed to the repository | Code | Open |
 | S9 | High | `history_app` accepts writes without authentication | Reproduced | Open |
-| S10 | High | Vulnerable dependencies | Audit | Open |
+| S10 | High | Vulnerable dependencies | Audit | Server fixed, client open |
 | S11 | Medium | Anonymous callers control caching and heavy requests | Reproduced | Open |
 | S12 | Medium | Information disclosure and missing security headers | Reproduced | Open |
 | S13 | Low | CSV formula injection and third-party requests in the client | Code | Open |
 | S14 | Medium | The client container serves the Vite development server | Code | Open |
+| S15 | High | Deleting the `administrator` role succeeds and removes all admin access | Reproduced | Open |
 
 The descriptions of S1 to S5 show how each worked **before** the fix. A deployed server stays
 exposed until the new code is released. Check it for signs of earlier abuse: unknown accounts,
@@ -198,6 +205,15 @@ app does not use, but upgrading is still cheap. Run `npm audit fix` on a branch 
 `client/Dockerfile` runs `npm run dev -- --host`. A deployment built from it exposes the Vite
 development server, which is not meant for production, serves unminified source and is much slower.
 Fix: build with `npm run build` and serve `dist/` from a web server (the build now succeeds).
+
+### S15. The administrator role can be deleted (High)
+
+`DELETE /api/rabc/roles/:id` removes a role even when users hold it, because `users.role_id` is
+`ON DELETE SET NULL`; the "role is in use" message is never reached. Deleting role 1 leaves no
+administrator. Only an administrator can do this.
+
+- Fix: refuse when users hold the role, and never delete `administrator`.
+- Recovery: `npm run admin:create` after restoring the role with `npm run seed`.
 
 ### Checked and found sound
 
