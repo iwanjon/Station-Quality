@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import pool from '../config/database.js';
+import { Stasiun } from '../models/index.js';
 import logger from '../utils/logger.js';
 import { sendFailure } from '../utils/response.js';
 import { imageExtension } from '../utils/imageType.js';
@@ -13,14 +13,12 @@ const UPLOADS_DIR = path.join(PUBLIC_DIR, 'uploads');
 
 const toPhotoList = (value) => (value ? value.split(',').filter((p) => p.trim()) : []);
 
-/** Returns the station row, or undefined when the code is unknown. */
-const findStationPhotos = async (code) => {
-  const [rows] = await pool.query('SELECT photo_shelter FROM stasiun WHERE kode_stasiun = ?', [code]);
-  return rows[0];
-};
+/** Returns the station row, or null when the code is unknown. */
+const findStationPhotos = (code) =>
+  Stasiun.findOne({ attributes: ['photo_shelter'], where: { kode_stasiun: code }, raw: true });
 
 const savePhotoList = (code, value) =>
-  pool.query('UPDATE stasiun SET photo_shelter = ? WHERE kode_stasiun = ?', [value, code]);
+  Stasiun.update({ photo_shelter: value }, { where: { kode_stasiun: code } });
 
 /** Absolute path of a stored photo, or null if it would fall outside the uploads directory. */
 const resolveUploadPath = (photoPath) => {

@@ -1,5 +1,6 @@
 // Availability from the upstream API, limited to stations known in the database.
-import pool from '../config/database.js';
+import { Op } from 'sequelize';
+import { Stasiun } from '../models/index.js';
 import getRedisClient from '../config/redisClient.js';
 import { apiGetJson, toPath } from '../services/externalApi.js';
 import {
@@ -13,6 +14,8 @@ import { sendFailure } from '../utils/response.js';
 import logger from '../utils/logger.js';
 
 const CACHE_TTL = 30 * 60;
+// Like SQL `!=`, this leaves out stations without a status.
+const NOT_DISMANTLED = { [Op.ne]: 'dismantled' };
 
 /** Answers from the cache when possible. Returns true if a response was sent. */
 const sendCached = async (res, cacheKey) => {
@@ -41,9 +44,11 @@ export const getAllStationAvailability = async (req, res) => {
     const upstreamData = upstream.data;
     const upstreamCodes = Object.keys(upstreamData);
 
-    const [stationRows] = await pool.query(
-      'SELECT DISTINCT kode_stasiun FROM stasiun WHERE status != "dismantled"'
-    );
+    const stationRows = await Stasiun.findAll({
+      attributes: ['kode_stasiun'],
+      where: { status: NOT_DISMANTLED },
+      raw: true,
+    });
     if (stationRows.length === 0) {
       return sendFailure(res, 404, 'Tidak ada stasiun ditemukan di database');
     }
@@ -95,11 +100,12 @@ export const getStationAvailabilityByCode = async (req, res) => {
     const cacheKey = `availability:${stationCode}:${range.start_date}:${range.end_date}`;
     if (await sendCached(res, cacheKey)) return;
 
-    const [stationRows] = await pool.query(
-      'SELECT kode_stasiun FROM stasiun WHERE kode_stasiun = ? AND status != "dismantled"',
-      [stationCode]
-    );
-    if (stationRows.length === 0) {
+    const station = await Stasiun.findOne({
+      attributes: ['kode_stasiun'],
+      where: { kode_stasiun: stationCode, status: NOT_DISMANTLED },
+      raw: true,
+    });
+    if (!station) {
       return sendFailure(res, 404, `Station ${stationCode} not found in database`);
     }
 

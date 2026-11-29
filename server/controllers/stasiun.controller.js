@@ -1,22 +1,23 @@
 // Station listing, lookup and update.
-import pool from '../config/database.js';
+import { literal } from 'sequelize';
+import { Stasiun } from '../models/index.js';
 import logger from '../utils/logger.js';
 import { sendFailure } from '../utils/response.js';
+import { isScalar } from '../utils/validators.js';
 import {
-  SELECT_STATIONS,
-  SELECT_ACTIVE_STATIONS,
-  SELECT_STATION_BY_CODE,
-  SELECT_UPDATED_STATION,
-  SELECT_STATIONS_WITH_SENSORS,
-} from '../queries/station.queries.js';
+  findStations,
+  findActiveStations,
+  findStationByCode,
+  findStationsWithSensors,
+} from '../services/stationQuery.service.js';
 import { REFERENCES, EXACT_MATCH, findOrCreateReference } from '../services/stationReference.service.js';
 import { PROTECTED_FIELDS, findInvalidFields } from '../services/stationUpdate.service.js';
 
-/** Builds a handler that answers with the raw rows of `query`. */
-const listStations = (label, query) => async (req, res) => {
+/** Builds a handler that answers with the rows of `load`. */
+const listStations = (label, load) => async (req, res) => {
   try {
     logger.info(`-> [GET] /${label}: Initiated`);
-    const [rows] = await pool.query(query);
+    const rows = await load();
     logger.info(`<- [GET] /${label}: Success. Fetched ${rows.length} records.`);
     res.json(rows);
   } catch (error) {
@@ -25,13 +26,17 @@ const listStations = (label, query) => async (req, res) => {
   }
 };
 
-export const getAllStasiun = listStations('getAllStasiun', SELECT_STATIONS);
-export const getAllActiveStasiun = listStations('getAllActiveStasiun', SELECT_ACTIVE_STATIONS);
-export const getAllStasiunWithSensor = listStations('getAllStasiunWithSensor', SELECT_STATIONS_WITH_SENSORS);
+export const getAllStasiun = listStations('getAllStasiun', () => findStations());
+export const getAllActiveStasiun = listStations('getAllActiveStasiun', findActiveStations);
+export const getAllStasiunWithSensor = listStations('getAllStasiunWithSensor', findStationsWithSensors);
 
 export const getAllStasiunCodes = async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT kode_stasiun FROM stasiun ORDER BY kode_stasiun');
+    const rows = await Stasiun.findAll({
+      attributes: ['kode_stasiun'],
+      order: [['kode_stasiun', 'ASC']],
+      raw: true,
+    });
     res.json({ success: true, data: rows, message: 'Data kode stasiun berhasil diambil' });
   } catch (error) {
     logger.error('<- [GET] /getAllStasiunCodes: DB Error occurred', { error: error.message });
@@ -41,8 +46,8 @@ export const getAllStasiunCodes = async (req, res) => {
 
 /** Names accepted by the CSV import and the edit form. */
 export const getForeignKeyOptions = async (req, res) => {
-  const namesOf = async ({ table, nameColumn }) => {
-    const [rows] = await pool.query(`SELECT ${nameColumn} FROM ${table} ORDER BY ${nameColumn}`);
+  const namesOf = async ({ model, nameColumn }) => {
+    const rows = await model.findAll({ attributes: [nameColumn], order: [[nameColumn, 'ASC']], raw: true });
     return rows.map((row) => row[nameColumn]);
   };
 
@@ -63,14 +68,15 @@ export const getStasiunByCode = async (req, res) => {
   try {
     const { code } = req.query;
     if (!code) return sendFailure(res, 400, 'Station code is required');
+    if (!isScalar(code)) return sendFailure(res, 400, 'Station code must be a single value');
 
-    const [rows] = await pool.query(SELECT_STATION_BY_CODE, [code]);
-    if (rows.length === 0) {
+    const station = await findStationByCode(code);
+    if (!station) {
       logger.warn(`<- [GET] /getStasiunByCode: Not Found - No stasiun found with code: ${code}`);
       return sendFailure(res, 404, 'Stasiun tidak ditemukan');
     }
 
-    res.json({ success: true, data: rows[0], message: 'Data stasiun berhasil diambil' });
+    res.json({ success: true, data: station, message: 'Data stasiun berhasil diambil' });
   } catch (error) {
     logger.error(`<- [GET] /getStasiunByCode: Error retrieving data for code: ${req.query.code}`, { error: error.message });
     sendFailure(res, 500, 'Gagal mengambil data stasiun', { error: error.message });
@@ -86,7 +92,7 @@ const resolveReferenceNames = async (payload) => {
   for (const reference of UPDATE_REFERENCES) {
     const name = data[reference.field];
     if (name) {
-      data[reference.idColumn] = await findOrCreateReference(pool, reference, name, EXACT_MATCH);
+      data[reference.idColumn] = await findOrCreateReference(reference, name, EXACT_MATCH);
       delete data[reference.field];
     }
   }
@@ -113,20 +119,22 @@ export const updateStasiunByCode = async (req, res) => {
       return sendFailure(res, 400, 'No valid fields to update');
     }
 
-    // Column names are safe to interpolate: findInvalidFields allows only EDITABLE_COLUMNS.
-    const setClause = columns.map((column) => `${column} = ?`).join(', ');
-    const [result] = await pool.query(
-      `UPDATE stasiun SET ${setClause}, updated_at = CURRENT_TIMESTAMP WHERE kode_stasiun = ?`,
-      [...columns.map((column) => data[column]), code]
+    // findInvalidFields allows only EDITABLE_COLUMNS, so no other column can be written.
+    const [matched] = await Stasiun.update(
+      {
+        ...Object.fromEntries(columns.map((column) => [column, data[column]])),
+        updated_at: literal('CURRENT_TIMESTAMP'),
+      },
+      { where: { kode_stasiun: code } }
     );
-    if (result.affectedRows === 0) {
+    if (matched === 0) {
       logger.warn(`<- [PUT/PATCH] /updateStasiunByCode: Not Found - Station code ${code} does not exist`);
       return sendFailure(res, 404, 'Stasiun tidak ditemukan');
     }
 
-    const [updatedRows] = await pool.query(SELECT_UPDATED_STATION, [code]);
+    const updated = await findStationByCode(code, { withIds: false });
     logger.info(`<- [PUT/PATCH] /updateStasiunByCode: Success - Data updated for code: ${code}`);
-    res.json({ success: true, data: updatedRows[0], message: 'Data stasiun berhasil diperbarui' });
+    res.json({ success: true, data: updated, message: 'Data stasiun berhasil diperbarui' });
   } catch (error) {
     logger.error(`<- [PUT/PATCH] /updateStasiunByCode: Error updating code ${req.params.code}`, { error: error.message, stack: error.stack });
     sendFailure(res, 500, 'Gagal memperbarui data stasiun', { error: error.message });
@@ -136,7 +144,12 @@ export const updateStasiunByCode = async (req, res) => {
 /** The five most recently updated stations, for the dashboard. */
 export const getRecentUpdates = async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT kode_stasiun FROM stasiun ORDER BY updated_at DESC LIMIT 5');
+    const rows = await Stasiun.findAll({
+      attributes: ['kode_stasiun'],
+      order: [['updated_at', 'DESC']],
+      limit: 5,
+      raw: true,
+    });
     res.json({ success: true, data: rows, message: 'Data update terkini berhasil diambil' });
   } catch (error) {
     logger.error('<- [GET] /getRecentUpdates: DB Error occurred', { error: error.message });

@@ -1,32 +1,33 @@
 // Roles, permissions and the links between them.
-import pool from '../config/database.js';
+import { Role, Permission, RolePermission } from '../models/index.js';
 import { sendFailure } from '../utils/response.js';
+import { isScalar } from '../utils/validators.js';
 
 const serverError = (res, action, error) => {
   console.error(`Error ${action}:`, error);
   return sendFailure(res, 500, 'Internal server error');
 };
 
-/**
- * Handlers for a table made of an id, a unique name and a description.
- * All identifiers passed in are constants from this file, never request data.
- */
-const namedResource = ({ table, idColumn, nameColumn, label, inUseMessage }) => {
-  const plural = table;
+/** The MySQL error code behind a Sequelize error. */
+const databaseCode = (error) => error.parent?.code;
+
+/** Handlers for a table made of an id, a unique name and a description. */
+const namedResource = ({ model, idColumn, nameColumn, label, inUseMessage }) => {
+  const plural = model.tableName;
   const singular = label.toLowerCase();
   const missingName = `${nameColumn} is required`;
   const duplicate = `${label} name already exists`;
   const notFound = `${label} not found`;
 
   const writeError = (res, action, error) =>
-    error.code === 'ER_DUP_ENTRY'
+    databaseCode(error) === 'ER_DUP_ENTRY'
       ? sendFailure(res, 409, duplicate)
       : serverError(res, action, error);
 
   return {
     list: async (req, res) => {
       try {
-        const [rows] = await pool.query(`SELECT * FROM ${table} ORDER BY ${nameColumn} ASC`);
+        const rows = await model.findAll({ order: [[nameColumn, 'ASC']], raw: true });
         res.json({ success: true, data: rows });
       } catch (error) {
         serverError(res, `fetching ${plural}`, error);
@@ -38,14 +39,11 @@ const namedResource = ({ table, idColumn, nameColumn, label, inUseMessage }) => 
         const { [nameColumn]: name, description } = req.body;
         if (!name) return sendFailure(res, 400, missingName);
 
-        const [result] = await pool.query(
-          `INSERT INTO ${table} (${nameColumn}, description) VALUES (?, ?)`,
-          [name, description || null]
-        );
+        const row = await model.create({ [nameColumn]: name, description: description || null });
         res.status(201).json({
           success: true,
           message: `${label} created successfully`,
-          data: { [idColumn]: result.insertId, [nameColumn]: name, description },
+          data: { [idColumn]: row[idColumn], [nameColumn]: name, description },
         });
       } catch (error) {
         writeError(res, `creating ${singular}`, error);
@@ -58,11 +56,11 @@ const namedResource = ({ table, idColumn, nameColumn, label, inUseMessage }) => 
         const { [nameColumn]: name, description } = req.body;
         if (!name) return sendFailure(res, 400, missingName);
 
-        const [result] = await pool.query(
-          `UPDATE ${table} SET ${nameColumn} = ?, description = ? WHERE ${idColumn} = ?`,
-          [name, description || null, id]
+        const [matched] = await model.update(
+          { [nameColumn]: name, description: description || null },
+          { where: { [idColumn]: id } }
         );
-        if (result.affectedRows === 0) return sendFailure(res, 404, notFound);
+        if (matched === 0) return sendFailure(res, 404, notFound);
         res.json({ success: true, message: `${label} updated successfully` });
       } catch (error) {
         writeError(res, `updating ${singular}`, error);
@@ -72,11 +70,11 @@ const namedResource = ({ table, idColumn, nameColumn, label, inUseMessage }) => 
     // Links in role_permissions are removed by ON DELETE CASCADE.
     remove: async (req, res) => {
       try {
-        const [result] = await pool.query(`DELETE FROM ${table} WHERE ${idColumn} = ?`, [req.params.id]);
-        if (result.affectedRows === 0) return sendFailure(res, 404, notFound);
+        const deleted = await model.destroy({ where: { [idColumn]: req.params.id } });
+        if (deleted === 0) return sendFailure(res, 404, notFound);
         res.json({ success: true, message: `${label} deleted successfully` });
       } catch (error) {
-        if (inUseMessage && error.code === 'ER_ROW_IS_REFERENCED_2') {
+        if (inUseMessage && databaseCode(error) === 'ER_ROW_IS_REFERENCED_2') {
           return sendFailure(res, 400, inUseMessage);
         }
         serverError(res, `deleting ${singular}`, error);
@@ -86,35 +84,38 @@ const namedResource = ({ table, idColumn, nameColumn, label, inUseMessage }) => 
 };
 
 export const permissions = namedResource({
-  table: 'permissions',
+  model: Permission,
   idColumn: 'permission_id',
   nameColumn: 'permission_name',
   label: 'Permission',
 });
 
+// KNOWN BUG: `users.role_id` is SET NULL on delete, so a role that is in use, including
+// "administrator", is deleted and its users lose their role. `inUseMessage` never applies.
 export const roles = namedResource({
-  table: 'roles',
+  model: Role,
   idColumn: 'role_id',
   nameColumn: 'role_name',
   label: 'Role',
   inUseMessage: 'Cannot delete role because it is assigned to existing users. Reassign users first.',
 });
 
+/** The ids of a role/permission link, or null when either is missing or not a single value. */
+const linkIds = ({ role_id, permission_id } = {}) =>
+  [role_id, permission_id].every((value) => value && isScalar(value)) ? { role_id, permission_id } : null;
+
 const LINK_IDS_REQUIRED = 'role_id and permission_id are required';
 
 export const assignPermissionToRole = async (req, res) => {
   try {
-    const { role_id, permission_id } = req.body;
-    if (!role_id || !permission_id) return sendFailure(res, 400, LINK_IDS_REQUIRED);
+    const link = linkIds(req.body);
+    if (!link) return sendFailure(res, 400, LINK_IDS_REQUIRED);
 
-    // IGNORE: assigning an existing link again is not an error.
-    await pool.query(
-      'INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)',
-      [role_id, permission_id]
-    );
+    // INSERT IGNORE: assigning a link again, or an unknown id, is not reported as an error.
+    await RolePermission.bulkCreate([link], { ignoreDuplicates: true });
     res.json({ success: true, message: 'Permission successfully assigned to role' });
   } catch (error) {
-    if (error.code === 'ER_NO_REFERENCED_ROW_2') {
+    if (databaseCode(error) === 'ER_NO_REFERENCED_ROW_2') {
       return sendFailure(res, 404, 'Role or Permission ID does not exist');
     }
     serverError(res, 'assigning permission', error);
@@ -123,14 +124,11 @@ export const assignPermissionToRole = async (req, res) => {
 
 export const removePermissionFromRole = async (req, res) => {
   try {
-    const { role_id, permission_id } = req.body;
-    if (!role_id || !permission_id) return sendFailure(res, 400, LINK_IDS_REQUIRED);
+    const link = linkIds(req.body);
+    if (!link) return sendFailure(res, 400, LINK_IDS_REQUIRED);
 
-    const [result] = await pool.query(
-      'DELETE FROM role_permissions WHERE role_id = ? AND permission_id = ?',
-      [role_id, permission_id]
-    );
-    if (result.affectedRows === 0) {
+    const deleted = await RolePermission.destroy({ where: link });
+    if (deleted === 0) {
       return sendFailure(res, 404, 'That permission is not assigned to that role');
     }
     res.json({ success: true, message: 'Permission removed from role successfully' });

@@ -1,6 +1,6 @@
 // Station documents: rows in `documents`, files managed by documentStorage.service.js.
 import path from 'path';
-import pool from '../config/database.js';
+import { Stasiun, Document } from '../models/index.js';
 import logger from '../utils/logger.js';
 import { sendFailure } from '../utils/response.js';
 import {
@@ -11,7 +11,7 @@ import {
   fileExists,
 } from '../services/documentStorage.service.js';
 
-const PUBLIC_COLUMNS = 'document_id, file_name, description, uploaded_at';
+const PUBLIC_COLUMNS = ['document_id', 'file_name', 'description', 'uploaded_at'];
 const MAX_NAME_ATTEMPTS = 5;
 const STATION_NOT_FOUND = 'Stasiun tidak ditemukan';
 const DOCUMENT_NOT_FOUND = 'Dokumen tidak ditemukan pada stasiun tersebut';
@@ -20,34 +20,25 @@ const logFailure = (label, error, context) =>
   logger.error(label, { ...context, message: error.message, stack: error.stack });
 
 const findStationId = async (code) => {
-  const [rows] = await pool.query('SELECT stasiun_id FROM stasiun WHERE kode_stasiun = ? LIMIT 1', [code]);
-  return rows[0]?.stasiun_id ?? null;
+  const station = await Stasiun.findOne({ attributes: ['stasiun_id'], where: { kode_stasiun: code }, raw: true });
+  return station?.stasiun_id ?? null;
 };
 
 /** The document, only if it belongs to the station with this code. */
-const findStationDocument = async (code, documentId) => {
-  const [rows] = await pool.query(
-    `SELECT d.document_id, d.file_name, d.file_path
-     FROM documents d
-     INNER JOIN stasiun s ON s.stasiun_id = d.stasiun_id
-     WHERE s.kode_stasiun = ? AND d.document_id = ?
-     LIMIT 1`,
-    [code, documentId]
-  );
-  return rows[0] ?? null;
-};
+const findStationDocument = (code, documentId) =>
+  Document.findOne({
+    attributes: ['document_id', 'file_name', 'file_path'],
+    where: { document_id: documentId },
+    include: [{ model: Stasiun, as: 'station', attributes: [], where: { kode_stasiun: code }, required: true }],
+    raw: true,
+  });
 
-const findPublicDocument = async (documentId) => {
-  const [rows] = await pool.query(
-    `SELECT ${PUBLIC_COLUMNS} FROM documents WHERE document_id = ? LIMIT 1`,
-    [documentId]
-  );
-  return rows[0];
-};
+const findPublicDocument = (documentId) =>
+  Document.findOne({ attributes: PUBLIC_COLUMNS, where: { document_id: documentId }, raw: true });
 
 /** `name.ext`, or `name (n).ext` with the first n not yet used by the station. */
 const uniqueDisplayName = async (stationId, originalName) => {
-  const [rows] = await pool.query('SELECT file_name FROM documents WHERE stasiun_id = ?', [stationId]);
+  const rows = await Document.findAll({ attributes: ['file_name'], where: { stasiun_id: stationId }, raw: true });
   const used = new Set(rows.map((row) => row.file_name.toLowerCase()));
 
   const extension = path.extname(originalName);
@@ -64,13 +55,15 @@ const insertDocument = async (stationId, originalName, description, filePath) =>
   for (let attempt = 1; ; attempt += 1) {
     const displayName = await uniqueDisplayName(stationId, originalName);
     try {
-      const [result] = await pool.query(
-        'INSERT INTO documents (stasiun_id, file_name, description, file_path) VALUES (?, ?, ?, ?)',
-        [stationId, displayName, description || null, filePath]
-      );
-      return result.insertId;
+      const document = await Document.create({
+        stasiun_id: stationId,
+        file_name: displayName,
+        description: description || null,
+        file_path: filePath,
+      });
+      return document.document_id;
     } catch (error) {
-      if (error.code !== 'ER_DUP_ENTRY' || attempt === MAX_NAME_ATTEMPTS) throw error;
+      if (error.parent?.code !== 'ER_DUP_ENTRY' || attempt === MAX_NAME_ATTEMPTS) throw error;
     }
   }
 };
@@ -82,11 +75,12 @@ export const getDocumentsByStationCode = async (req, res) => {
     const stationId = await findStationId(code);
     if (!stationId) return sendFailure(res, 404, STATION_NOT_FOUND);
 
-    const [rows] = await pool.query(
-      `SELECT ${PUBLIC_COLUMNS} FROM documents WHERE stasiun_id = ?
-       ORDER BY uploaded_at DESC, document_id DESC`,
-      [stationId]
-    );
+    const rows = await Document.findAll({
+      attributes: PUBLIC_COLUMNS,
+      where: { stasiun_id: stationId },
+      order: [['uploaded_at', 'DESC'], ['document_id', 'DESC']],
+      raw: true,
+    });
     res.json({ success: true, data: rows, message: 'Dokumen stasiun berhasil diambil' });
   } catch (error) {
     logFailure('GET station documents failed', error, { code });
@@ -138,10 +132,10 @@ export const updateDocumentDescription = async (req, res) => {
     const document = await findStationDocument(code, documentId);
     if (!document) return sendFailure(res, 404, DOCUMENT_NOT_FOUND);
 
-    await pool.query('UPDATE documents SET description = ? WHERE document_id = ?', [
-      description || null,
-      document.document_id,
-    ]);
+    await Document.update(
+      { description: description || null },
+      { where: { document_id: document.document_id } }
+    );
 
     res.json({
       success: true,
@@ -162,7 +156,7 @@ export const deleteDocument = async (req, res) => {
     if (!document) return sendFailure(res, 404, DOCUMENT_NOT_FOUND);
 
     await removeFile(document.file_path);
-    await pool.query('DELETE FROM documents WHERE document_id = ?', [document.document_id]);
+    await Document.destroy({ where: { document_id: document.document_id } });
 
     res.json({ success: true, message: 'Dokumen berhasil dihapus' });
   } catch (error) {

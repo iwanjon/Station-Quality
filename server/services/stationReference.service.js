@@ -1,17 +1,20 @@
 // Turns province, network and UPT names into ids, creating missing rows.
+import { Op, col, fn, where } from 'sequelize';
+import { Provinsi, Jaringan, Upt } from '../models/index.js';
 import logger from '../utils/logger.js';
 
 /** `field` is the property name used by API payloads and CSV files. */
 export const REFERENCES = {
-  provinsi: { field: 'provinsi', table: 'provinsi', idColumn: 'provinsi_id', nameColumn: 'nama_provinsi' },
-  jaringan: { field: 'jaringan', table: 'jaringan', idColumn: 'jaringan_id', nameColumn: 'nama_jaringan' },
-  upt: { field: 'upt_penanggung_jawab', table: 'upt', idColumn: 'upt_id', nameColumn: 'nama_upt' },
+  provinsi: { field: 'provinsi', model: Provinsi, idColumn: 'provinsi_id', nameColumn: 'nama_provinsi' },
+  jaringan: { field: 'jaringan', model: Jaringan, idColumn: 'jaringan_id', nameColumn: 'nama_jaringan' },
+  upt: { field: 'upt_penanggung_jawab', model: Upt, idColumn: 'upt_id', nameColumn: 'nama_upt' },
 };
 
+// Condition that finds `name` in `column`.
 const MATCHERS = {
-  exact: { where: (column) => `${column} = ?`, value: (name) => name },
-  ignoreCase: { where: (column) => `LOWER(${column}) = LOWER(?)`, value: (name) => name },
-  partial: { where: (column) => `LOWER(${column}) LIKE LOWER(?)`, value: (name) => `%${name}%` },
+  exact: (column, name) => ({ [column]: name }),
+  ignoreCase: (column, name) => where(fn('LOWER', col(column)), fn('LOWER', name)),
+  partial: (column, name) => where(fn('LOWER', col(column)), { [Op.like]: fn('LOWER', `%${name}%`) }),
 };
 
 // Matching strategies, tried in order before a row is created.
@@ -20,27 +23,29 @@ export const FUZZY_MATCH = ['exact', 'ignoreCase', 'partial'];
 
 /**
  * Returns the id of the reference row called `name`.
- * @param {object}   db        pool or transaction connection
- * @param {object}   reference entry of REFERENCES
+ * @param {object}   reference  entry of REFERENCES
  * @param {string}   name
- * @param {string[]} matchers  EXACT_MATCH or FUZZY_MATCH
+ * @param {string[]} matchers   EXACT_MATCH or FUZZY_MATCH
+ * @param {object}   [options]
+ * @param {object}   [options.transaction]
  */
-export async function findOrCreateReference(db, { table, idColumn, nameColumn }, name, matchers) {
+export async function findOrCreateReference({ model, idColumn, nameColumn }, name, matchers, { transaction } = {}) {
   for (const key of matchers) {
-    const matcher = MATCHERS[key];
-    const [rows] = await db.query(
-      `SELECT ${idColumn}, ${nameColumn} FROM ${table} WHERE ${matcher.where(nameColumn)}`,
-      [matcher.value(name)]
-    );
-    if (rows.length > 0) {
+    const row = await model.findOne({
+      attributes: [idColumn, nameColumn],
+      where: MATCHERS[key](nameColumn, name),
+      raw: true,
+      transaction,
+    });
+    if (row) {
       if (key !== 'exact') {
-        logger.info(`${key} match for ${table}: "${name}" -> "${rows[0][nameColumn]}"`);
+        logger.info(`${key} match for ${model.tableName}: "${name}" -> "${row[nameColumn]}"`);
       }
-      return rows[0][idColumn];
+      return row[idColumn];
     }
   }
 
-  const [result] = await db.query(`INSERT INTO ${table} (${nameColumn}) VALUES (?)`, [name]);
-  logger.info(`Created ${table} "${name}" with ID: ${result.insertId}`);
-  return result.insertId;
+  const created = await model.create({ [nameColumn]: name }, { transaction });
+  logger.info(`Created ${model.tableName} "${name}" with ID: ${created[idColumn]}`);
+  return created[idColumn];
 }

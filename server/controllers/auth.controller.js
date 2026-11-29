@@ -1,8 +1,9 @@
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
-import pool from '../config/database.js';
+import { Op } from 'sequelize';
+import { User } from '../models/index.js';
 import { JWT_SECRET, SESSION_HOURS } from '../config/env.js';
-import { isValidEmail, isValidPassword } from '../utils/validators.js';
+import { isScalar, isValidEmail, isValidPassword } from '../utils/validators.js';
 import { sendFailure } from '../utils/response.js';
 
 const SALT_ROUNDS = 10;
@@ -19,7 +20,8 @@ const serverError = (res, label, error) => {
 };
 
 /** Returns why the e-mail or password is unacceptable, or null. */
-const credentialProblem = ({ email, password }) => {
+const credentialProblem = ({ username, email, password }) => {
+  if (!isScalar(username) || !isScalar(email)) return 'username and email must be text';
   if (!isValidEmail(email)) return 'invalid email format';
   if (!isValidPassword(password)) return 'password minimum 4 chars';
   return null;
@@ -30,18 +32,24 @@ export const register = async (req, res) => {
     const { username, email, password } = req.body;
     if (!username || !email || !password) return sendFailure(res, 400, 'All fields are required');
 
-    const problem = credentialProblem({ email, password });
+    const problem = credentialProblem({ username, email, password });
     if (problem) return sendFailure(res, 400, problem);
 
-    const [existing] = await pool.query('SELECT * FROM users WHERE email = ? OR username = ?', [email, username]);
-    if (existing.length > 0) return sendFailure(res, 409, 'Email or Username already in use');
+    const existing = await User.findOne({
+      attributes: ['user_id'],
+      where: { [Op.or]: [{ email }, { username }] },
+      raw: true,
+    });
+    if (existing) return sendFailure(res, 409, 'Email or Username already in use');
 
-    const [result] = await pool.query(
-      'INSERT INTO users (username, email, password_hash, role_id) VALUES (?, ?, ?, ?)',
-      [username, email, await hashPassword(password), DEFAULT_ROLE_ID]
-    );
+    const user = await User.create({
+      username,
+      email,
+      password_hash: await hashPassword(password),
+      role_id: DEFAULT_ROLE_ID,
+    });
 
-    res.status(201).json({ success: true, message: 'User registered successfully', data: { userId: result.insertId } });
+    res.status(201).json({ success: true, message: 'User registered successfully', data: { userId: user.user_id } });
   } catch (error) {
     serverError(res, 'Registration Error', error);
   }
@@ -50,9 +58,9 @@ export const register = async (req, res) => {
 /** Returns the first validation problem of a bulk registration payload, or null. */
 const bulkProblem = (users) => {
   for (const [index, user] of users.entries()) {
-    const { username, email, password, upt_id } = user;
+    const { username, email, password, upt_id } = user ?? {};
     const row = `Row ${index + 1}`;
-    if (!username || !email || !password || !upt_id) {
+    if (!username || !email || !password || !upt_id || !isScalar(upt_id)) {
       return `${row}: All fields (username, email, password, upt_id) are required`;
     }
     const problem = credentialProblem(user);
@@ -76,23 +84,30 @@ export const registerBulk = async (req, res) => {
     const problem = bulkProblem(users);
     if (problem) return sendFailure(res, 400, problem);
 
-    const [conflicts] = await pool.query(
-      'SELECT email, username FROM users WHERE email IN (?) OR username IN (?)',
-      [users.map((user) => user.email), users.map((user) => user.username)]
-    );
+    const conflicts = await User.findAll({
+      attributes: ['email', 'username'],
+      where: {
+        [Op.or]: [
+          { email: users.map((user) => user.email) },
+          { username: users.map((user) => user.username) },
+        ],
+      },
+      raw: true,
+    });
     if (conflicts.length > 0) {
       return sendFailure(res, 409, 'One or more emails or usernames are already in use in the database', { conflicts });
     }
 
-    const rows = await Promise.all(users.map(async (user) => [
-      user.username, user.email, await hashPassword(user.password), DEFAULT_ROLE_ID, user.upt_id,
-    ]));
-    const [result] = await pool.query(
-      'INSERT INTO users (username, email, password_hash, role_id, upt_id) VALUES ?',
-      [rows]
-    );
+    const rows = await Promise.all(users.map(async (user) => ({
+      username: user.username,
+      email: user.email,
+      password_hash: await hashPassword(user.password),
+      role_id: DEFAULT_ROLE_ID,
+      upt_id: user.upt_id,
+    })));
+    const created = await User.bulkCreate(rows); // a single INSERT
 
-    res.status(201).json({ success: true, message: `${result.affectedRows} users registered successfully` });
+    res.status(201).json({ success: true, message: `${created.length} users registered successfully` });
   } catch (error) {
     serverError(res, 'Bulk Registration Error', error);
   }
@@ -102,16 +117,15 @@ export const registerBulk = async (req, res) => {
 export const login = async (req, res) => {
   try {
     const { identifier, password } = req.body;
-    // Strings only: an object here would be expanded into SQL.
+    // Strings only: arrays or objects would change the meaning of the condition.
     if (!identifier || !password || typeof identifier !== 'string' || typeof password !== 'string') {
       return sendFailure(res, 400, 'username/email and password are required');
     }
 
-    const [users] = await pool.query(
-      'SELECT * FROM users WHERE (email = ? OR username = ?) AND is_active = 1',
-      [identifier, identifier]
-    );
-    const user = users[0];
+    const user = await User.findOne({
+      where: { [Op.or]: [{ email: identifier }, { username: identifier }], is_active: 1 },
+      raw: true,
+    });
     if (!user || !(await bcrypt.compare(password, user.password_hash))) {
       return sendFailure(res, 401, 'Invalid credentials');
     }

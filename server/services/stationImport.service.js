@@ -1,5 +1,6 @@
 // CSV station import: parsing, validation and insertion.
-import pool from '../config/database.js';
+import { Op, fn } from 'sequelize';
+import { sequelize, Stasiun } from '../models/index.js';
 import logger from '../utils/logger.js';
 import { REFERENCES, FUZZY_MATCH, findOrCreateReference } from './stationReference.service.js';
 
@@ -82,47 +83,46 @@ export function parseStationRows(headers, dataLines) {
   return { stations, errors };
 }
 
-/** Codes from `stations` that are already in the database. */
+// How MySQL's accent and case insensitive collation sees a code.
+const normalizeCode = (code) => String(code).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+/** Codes from `stations` that are already in the database, found with one query. */
 export async function findExistingCodes(stations) {
-  const existingCodes = [];
-  for (const { kode_stasiun: code } of stations) {
-    const [rows] = await pool.query('SELECT kode_stasiun FROM stasiun WHERE kode_stasiun = ?', [code]);
-    if (rows.length > 0) existingCodes.push(code);
-  }
-  return existingCodes;
+  const codes = stations.map((station) => station.kode_stasiun);
+  const rows = await Stasiun.findAll({
+    attributes: ['kode_stasiun'],
+    where: { kode_stasiun: { [Op.in]: codes } },
+    raw: true,
+  });
+  const existing = new Set(rows.map((row) => normalizeCode(row.kode_stasiun)));
+  return codes.filter((code) => existing.has(normalizeCode(code)));
 }
 
-const insertStation = async (connection, station) => {
+const insertStation = async (station, transaction) => {
   const record = { ...station };
   for (const reference of IMPORT_REFERENCES) {
     const name = station[reference.field];
     record[reference.idColumn] = name
-      ? await findOrCreateReference(connection, reference, name, FUZZY_MATCH)
+      ? await findOrCreateReference(reference, name, FUZZY_MATCH, { transaction })
       : null;
   }
 
-  await connection.query(
-    `INSERT INTO stasiun (${INSERT_COLUMNS.join(', ')}, updated_at)
-     VALUES (${INSERT_COLUMNS.map(() => '?').join(', ')}, NOW())`,
-    INSERT_COLUMNS.map((column) => record[column])
-  );
+  const values = Object.fromEntries(INSERT_COLUMNS.map((column) => [column, record[column] ?? null]));
+  await Stasiun.create({ ...values, updated_at: fn('NOW') }, { transaction });
 };
 
 /** Inserts all stations in one transaction. Returns the number inserted. */
 export async function insertStations(stations) {
-  const connection = await pool.getConnection();
   try {
-    await connection.beginTransaction();
-    for (const station of stations) {
-      await insertStation(connection, station);
-    }
-    await connection.commit();
+    // Committed when the callback resolves, rolled back when it throws.
+    await sequelize.transaction(async (transaction) => {
+      for (const station of stations) {
+        await insertStation(station, transaction);
+      }
+    });
     return stations.length;
   } catch (error) {
     logger.error('Transaction rollback in CSV import due to error', { error: error.message, stack: error.stack });
-    await connection.rollback();
     throw error;
-  } finally {
-    connection.release();
   }
 }

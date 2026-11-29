@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import pool from '../config/database.js';
+import { User, Role, Permission, RolePermission } from '../models/index.js';
 import { JWT_SECRET } from '../config/env.js';
 import { sendFailure } from '../utils/response.js';
 
@@ -25,14 +25,14 @@ export const requireAuth = (req, res, next) => {
  */
 export const requireAdmin = async (req, res, next) => {
   try {
-    const [rows] = await pool.query(
-      `SELECT r.role_name
-       FROM users u
-       INNER JOIN roles r ON r.role_id = u.role_id
-       WHERE u.user_id = ? AND u.is_active = 1`,
-      [req.user.userId]
-    );
-    if (!ADMIN_ROLES.has(rows[0]?.role_name)) {
+    const user = await User.findOne({
+      attributes: ['user_id'],
+      where: { user_id: req.user.userId ?? null, is_active: 1 },
+      include: [{ model: Role, as: 'role', attributes: ['role_name'], required: true }],
+      raw: true,
+      nest: true,
+    });
+    if (!ADMIN_ROLES.has(user?.role.role_name)) {
       return sendFailure(res, 403, 'Forbidden: administrator access required.');
     }
     next();
@@ -43,15 +43,20 @@ export const requireAdmin = async (req, res, next) => {
 };
 
 const grantedPermissions = async (roleId, names) => {
-  const placeholders = names.map(() => '?').join(', ');
-  const [rows] = await pool.query(
-    `SELECT p.permission_name
-     FROM role_permissions rp
-     INNER JOIN permissions p ON rp.permission_id = p.permission_id
-     WHERE rp.role_id = ? AND p.permission_name IN (${placeholders})`,
-    [roleId, ...names]
-  );
-  return rows.map((row) => row.permission_name);
+  const links = await RolePermission.findAll({
+    attributes: ['id'],
+    where: { role_id: roleId },
+    include: [{
+      model: Permission,
+      as: 'permission',
+      attributes: ['permission_name'],
+      where: { permission_name: names },
+      required: true,
+    }],
+    raw: true,
+    nest: true,
+  });
+  return links.map((link) => link.permission.permission_name);
 };
 
 /**
@@ -65,10 +70,10 @@ export const requirePermissions = (requiredPermissions, requireAll = true) => {
   return async (req, res, next) => {
     try {
       const { roleId } = req.user;
-      const [roles] = await pool.query('SELECT role_name FROM roles WHERE role_id = ?', [roleId]);
+      const role = await Role.findOne({ attributes: ['role_name'], where: { role_id: roleId ?? null }, raw: true });
 
       // Throws, and so answers 500, when the role no longer exists (known bug).
-      if (ADMIN_ROLES.has(roles[0].role_name) || names.length === 0) return next();
+      if (ADMIN_ROLES.has(role.role_name) || names.length === 0) return next();
 
       const granted = await grantedPermissions(roleId, names);
       const allowed = requireAll
