@@ -93,6 +93,30 @@ describe('scripts', () => {
     });
   });
 
+  describe('role-permissions', () => {
+    const command = (...args) => script(['scripts/role-permissions.js', ...args]);
+    const granted = () => models.RolePermission.count({ where: { role_id: 2 } });
+
+    test('grants and revokes, without duplicates', async () => {
+      assert.match((await command()).output, /staff: \(none\)/);
+      await command('staff', 'grant', 'station:import', 'station_photo:upload');
+      const again = await command('staff', 'grant', 'station:import');
+      assert.equal(again.code, 0, again.output);
+      assert.equal(await granted(), 2);
+      assert.match((await command('staff')).output, /\[x\] station:import/);
+      await command('staff', 'revoke', 'station:import');
+      assert.equal(await granted(), 1);
+    });
+
+    test('changes nothing when a name is wrong', async () => {
+      const before = await granted();
+      assert.equal((await command('staff', 'grant', 'station:read', 'no:such')).code, 1);
+      assert.equal((await command('ghost', 'grant', 'station:read')).code, 1);
+      assert.equal((await command('staff', 'destroy', 'station:read')).code, 1);
+      assert.equal(await granted(), before);
+    });
+  });
+
   describe('database commands', () => {
     test('status and check', async () => {
       assert.match((await script(['scripts/db.js', 'status'])).output, /Pending: \(none\)/);

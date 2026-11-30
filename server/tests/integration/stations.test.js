@@ -51,6 +51,29 @@ describe('stations', () => {
       assert.equal(row.status_accelerometer, 'installed');
     });
 
+    test('the seismometer is shown as name and model', async () => {
+      const { stasiun_id } = await station('AAII');
+      const history = (channel, sensor_name, response, start_date, end_date = null) =>
+        ({ stasiun_id, channel, sensor_name, start_date, end_date, paz: response && { name: response } });
+      const listed = async () =>
+        (await app.anonymous.get('/api/stasiun/public/sensor')).body.find((s) => s.kode_stasiun === 'AAII').seismometer;
+
+      await app.models.StasiunHistory.create(history('HHZ', 'Ignored', 'NRL/Ignored/X.1.2/1', '2025-01-01'));
+      assert.equal(await listed(), null, 'only SHZ and BHZ count');
+
+      await app.models.StasiunHistory.bulkCreate([
+        history('SHZ', 'Guralp', 'NRL/Guralp/CMG3T.120.1500/1', '2020-01-01'),
+        history('BHZ', 'Sensor/20260311040821.42196.13', 'IA.BATI.BHZ.2026.070', '2024-01-01'),
+        history('SHZ', 'Closed', 'NRL/Closed/Model.1.2/1', '2025-01-01', '2025-06-01'),
+      ]);
+      assert.equal(await listed(), 'Guralp - CMG3T', 'a described sensor wins over a newer unknown one');
+
+      await app.models.StasiunHistory.create(
+        history('BHZ', 'Nanometrics', 'NRL/Nanometrics/Trillium120Q.120.1500/1', '2026-01-01')
+      );
+      assert.equal(await listed(), 'Nanometrics - Trillium120Q', 'the newest of the described ones');
+    });
+
     test('codes are sorted', async () => {
       const codes = (await app.staff.get('/api/stasiun/codes')).body.data.map((s) => s.kode_stasiun);
       assert.deepEqual(codes, [...codes].sort());
@@ -144,7 +167,7 @@ describe('stations', () => {
       };
       return HEADERS.map((header) => all[header] ?? '').join(',');
     };
-    const upload = (lines) => app.staff.post('/api/stasiun/import-csv', {
+    const upload = (lines) => app.editor.post('/api/stasiun/import-csv', {
       form: fileForm('csvFile', 'stations.csv', 'text/csv', lines.join('\r\n')),
     });
 
@@ -184,14 +207,14 @@ describe('stations', () => {
       assert.equal((await upload([HEADERS.join(',')])).status, 400);
       assert.match((await upload(['net', 'IA'])).body.message, /Missing required headers/);
       assert.ok((await upload([HEADERS.join(','), 'IA,SHORT'])).body.errors.length > 0);
-      assert.equal((await app.staff.post('/api/stasiun/import-csv', { form: new FormData() })).status, 400);
+      assert.equal((await app.editor.post('/api/stasiun/import-csv', { form: new FormData() })).status, 400);
     });
   });
 
   describe('site photos', () => {
     const upload = (code, name = 'site.png', content = PNG, type = 'image/png') =>
-      app.staff.post(`/api/stasiun/${code}/upload-photo`, { form: fileForm('photo', name, type, content) });
-    const remove = (code, photoPath) => app.staff.delete(`/api/stasiun/${code}/photo`, { json: { photoPath } });
+      app.editor.post(`/api/stasiun/${code}/upload-photo`, { form: fileForm('photo', name, type, content) });
+    const remove = (code, photoPath) => app.editor.delete(`/api/stasiun/${code}/photo`, { json: { photoPath } });
 
     test('upload, serve and delete', async () => {
       const first = await upload('AAI');
@@ -213,7 +236,7 @@ describe('stations', () => {
 
     test('rejects unknown stations and missing files', async () => {
       assert.equal((await upload('NOPE')).status, 404);
-      assert.equal((await app.staff.post('/api/stasiun/AAI/upload-photo', { form: new FormData() })).status, 400);
+      assert.equal((await app.editor.post('/api/stasiun/AAI/upload-photo', { form: new FormData() })).status, 400);
       assert.equal((await remove('AAI')).status, 400);
     });
   });

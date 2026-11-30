@@ -34,7 +34,7 @@ export const User = sequelize.define('users', {
   status: T.TINYINT,
 }, { tableName: 'users' });
 
-/** Not used yet; declared so that migrations and the schema check cover it. */
+/** Login sessions (services/session.service.js). `token` is a hash of the session id. */
 export const RefreshToken = sequelize.define('refresh_tokens', {
   token_id: id(),
   user_id: T.INTEGER,

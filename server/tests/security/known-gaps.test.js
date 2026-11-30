@@ -1,9 +1,11 @@
 // Open findings from docs/security-performance-review.md, written as the behaviour wanted.
-// `todo` tests are reported but do not fail the run. When you fix one, remove its `todo` option.
+// See docs/next-fixes.md for the order to work in.
+// `todo` tests are reported but do not fail the run. When you fix one, move it next to the other
+// tests of its feature and remove its `todo` option.
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, fileForm } from '../helpers/app.js';
-import { PASSWORD, USERS } from '../helpers/database.js';
+import { startApp } from '../helpers/app.js';
+import { USERS, PASSWORD } from '../helpers/database.js';
 
 describe('open security findings', () => {
   let app;
@@ -12,30 +14,16 @@ describe('open security findings', () => {
   });
   after(() => app.stop());
 
-  test('S6: staff without a permission cannot import stations', { todo: 'S6' }, async () => {
-    const res = await app.staff.post('/api/stasiun/import-csv', { form: fileForm('csvFile', 'a.csv', 'text/csv', 'x') });
-    assert.equal(res.status, 403);
+  test('S7: short passwords are refused', { todo: 'S7' }, async () => {
+    const res = await app.admin.post('/api/register/public/register', {
+      json: { username: 'short', email: 'short@example.test', password: 'abcd1234' },
+    });
+    assert.equal(res.status, 400);
   });
 
-  test('S7: a token stops working after logout', { todo: 'S7' }, async () => {
-    const session = await app.login(USERS.staff);
-    await session.post('/api/user/logout');
-    assert.equal((await session.get('/api/stasiun/codes')).status, 401);
-  });
-
-  test('S7: a disabled account loses access', { todo: 'S7' }, async () => {
-    const session = await app.login(USERS.editor);
-    await app.models.User.update({ is_active: 0 }, { where: { username: USERS.editor } });
-    assert.equal((await session.get('/api/stasiun/codes')).status, 401);
-  });
-
-  test('S7: repeated wrong passwords are slowed down', { todo: 'S7' }, async () => {
-    const statuses = [];
-    for (let i = 0; i < 20; i++) {
-      const json = { identifier: USERS.staff, password: `${PASSWORD}-wrong` };
-      statuses.push((await app.anonymous.post('/api/user/login', { json })).status);
-    }
-    assert.ok(statuses.includes(429));
+  test('S7: the session cookie is only sent over HTTPS', { todo: 'S7' }, async () => {
+    const res = await app.anonymous.post('/api/user/login', { json: { identifier: USERS.staff, password: PASSWORD } });
+    assert.match(res.headers.get('set-cookie'), /; Secure/);
   });
 
   test('S11: anonymous callers cannot set the cache lifetime', { todo: 'S11' }, async () => {
@@ -45,11 +33,5 @@ describe('open security findings', () => {
   test('S12: database error text is not sent to clients', { todo: 'S12' }, async () => {
     const res = await app.editor.put('/api/stasiun/AAI', { json: { net: 'TOOLONG' } });
     assert.doesNotMatch(res.buffer.toString(), /column/);
-  });
-
-  test('S12: security headers are set', { todo: 'S12' }, async () => {
-    const res = await app.anonymous.get('/api/stasiun/public/recent-updates');
-    assert.equal(res.headers.get('x-powered-by'), null);
-    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   });
 });

@@ -1,6 +1,7 @@
 // Station reads shared by several endpoints.
-import { Op, col } from 'sequelize';
+import { Op, col, json } from 'sequelize';
 import { Stasiun, StasiunHistory, Provinsi, Upt, Jaringan } from '../models/index.js';
+import { describeSensor, sensorLabel } from '../utils/sensorLabel.js';
 
 const REFERENCE_INCLUDES = [
   { model: Jaringan, as: 'jaringanRef', attributes: [] },
@@ -53,15 +54,42 @@ const latestSensors = async (channels) => {
   return newest;
 };
 
+// How much a row tells about its sensor.
+const detail = ({ name, model }) => (model ? 2 : 0) + (name ? 1 : 0);
+
 /**
- * Stations with the sensor names found in their history, using three queries in total.
+ * Station id -> "Name - Model" of the seismometer on an active SHZ or BHZ channel. Of several active
+ * rows, the one that tells most is used, and the newest among equals.
+ */
+const activeSeismometers = async () => {
+  const rows = await StasiunHistory.findAll({
+    attributes: [
+      'stasiun_id',
+      'sensor_name',
+      [json('paz.name'), 'response_name'], // that one value, not the whole response
+    ],
+    where: { channel: { [Op.in]: ['shz', 'bhz'] }, end_date: null },
+    order: [['start_date', 'DESC'], ['history_id', 'DESC']],
+    raw: true,
+  });
+  const best = new Map();
+  for (const row of rows) {
+    const sensor = describeSensor(row);
+    const current = best.get(row.stasiun_id);
+    if (!current || detail(sensor) > detail(current)) best.set(row.stasiun_id, sensor);
+  }
+  return new Map([...best].map(([stationId, sensor]) => [stationId, sensorLabel(sensor)]));
+};
+
+/**
+ * Stations with the sensors found in their history, using three queries in total.
  * The installed flag is renamed to `status_accelerometer`.
  */
 export const findStationsWithSensors = async () => {
   const [stations, accelerometers, seismometers] = await Promise.all([
     findStations({ columns: { accelerometerAlias: 'status_accelerometer' } }),
     latestSensors(['hnz']),
-    latestSensors(['shz', 'bhz']),
+    activeSeismometers(),
   ]);
   return stations.map((station) => ({
     ...station,

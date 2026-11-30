@@ -6,8 +6,8 @@ import 'dotenv/config';
 import bcrypt from 'bcrypt';
 import { sequelize, Role, User } from '../models/index.js';
 import { isValidEmail } from '../utils/validators.js';
+import { ADMIN_ROLE } from '../config/roles.js';
 
-const ADMIN_ROLE = 'administrator';
 const MIN_PASSWORD_LENGTH = 12;
 
 async function createAdmin([username, email]) {
@@ -19,7 +19,7 @@ async function createAdmin([username, email]) {
   const user = await User.findOne({ attributes: ['user_id'], where: { username }, raw: true });
   if (user) {
     await User.update({ role_id: role.role_id }, { where: { user_id: user.user_id } });
-    return `User "${username}" is now an administrator. Log in again to get a new session.`;
+    return `User "${username}" is now an administrator.`;
   }
 
   const password = process.env.ADMIN_PASSWORD ?? '';

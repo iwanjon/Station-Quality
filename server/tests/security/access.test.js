@@ -6,7 +6,19 @@ import path from 'path';
 import jwt from 'jsonwebtoken';
 import { startApp } from '../helpers/app.js';
 import { SERVER_DIR } from '../helpers/setup.js';
-import { USERS } from '../helpers/database.js';
+import { USERS, EDITOR_PERMISSIONS } from '../helpers/database.js';
+
+// Routes that need a permission, with the permission each one asks for.
+const PERMISSION_ROUTES = {
+  'PUT /api/stasiun/:code': 'station:update',
+  'POST /api/stasiun/import-csv': 'station:import',
+  'POST /api/stasiun/:code/upload-photo': 'station_photo:upload',
+  'DELETE /api/stasiun/:code/photo': 'station_photo:delete',
+  'POST /api/stasiun/:code/documents': 'station_document:upload',
+  'PATCH /api/stasiun/:code/documents/:documentId': 'station_document:update',
+  'DELETE /api/stasiun/:code/documents/:documentId': 'station_document:delete',
+  'PUT /api/station-history/station/:id': 'station_history:update',
+};
 
 const ACCESS = {
   anonymous: [
@@ -25,15 +37,12 @@ const ACCESS = {
     'GET /api/qc/data/psd/:date_str/:code/:channel', 'GET /api/qc/data/signal/:date_str/:code/:channel',
     'GET /api/stasiun', 'GET /api/stasiun/codes', 'GET /api/stasiun/foreign-key-options',
     'GET /api/stasiun/bycode', 'GET /api/stasiun/recent-updates',
-    'POST /api/stasiun/import-csv', 'POST /api/stasiun/:code/upload-photo', 'DELETE /api/stasiun/:code/photo',
-    'GET /api/stasiun/:code/documents', 'POST /api/stasiun/:code/documents',
-    'PATCH /api/stasiun/:code/documents/:documentId', 'DELETE /api/stasiun/:code/documents/:documentId',
-    'GET /api/stasiun/:code/documents/:documentId/download',
+    'GET /api/stasiun/:code/documents', 'GET /api/stasiun/:code/documents/:documentId/download',
     'GET /api/station-history', 'GET /api/station-history/bycode', 'GET /api/station-history/station/:id',
     'GET /api/station-history/:id/response', 'GET /api/availability', 'GET /api/availability/:stationCode',
     'GET /api/signal/data/signal/:date/:code/:channel', 'GET /api/metadata/latency/:sta_code/:channel',
   ],
-  permission: ['PUT /api/stasiun/:code', 'PUT /api/station-history/station/:id'],
+  permission: Object.keys(PERMISSION_ROUTES),
   administrator: [
     'POST /api/register/public/register', 'POST /api/register/public/registerBulk',
     'GET /api/rabc/permissions', 'POST /api/rabc/permissions', 'PUT /api/rabc/permissions/:id',
@@ -101,6 +110,25 @@ describe('access control', () => {
     for (const route of ACCESS.permission) assert.equal((await call(app.staff, route)).status, 403, route);
   });
 
+  test('each permission opens its own route and no other', async () => {
+    const { Permission, RolePermission } = app.models;
+    for (const name of EDITOR_PERMISSIONS) {
+      await RolePermission.destroy({ where: { role_id: 2 } });
+      const { permission_id } = await Permission.findOne({ where: { permission_name: name }, raw: true });
+      await RolePermission.create({ role_id: 2, permission_id });
+      for (const [route, needed] of Object.entries(PERMISSION_ROUTES)) {
+        const { status } = await call(app.staff, route);
+        if (needed === name) assert.notEqual(status, 403, `${name} should open ${route}`);
+        else assert.equal(status, 403, `${name} must not open ${route}`);
+      }
+    }
+    await RolePermission.destroy({ where: { role_id: 2 } });
+  });
+
+  test('administrators pass every permission check', async () => {
+    for (const route of ACCESS.permission) assert.notEqual((await call(app.admin, route)).status, 403, route);
+  });
+
   test('administrator routes refuse staff and other roles', async () => {
     for (const route of ACCESS.administrator) {
       for (const client of [app.staff, app.editor]) assert.equal((await call(client, route)).status, 403, route);
@@ -113,7 +141,7 @@ describe('access control', () => {
     await app.models.User.update({ role_id: 2 }, { where: { username: USERS.admin } });
     assert.equal((await admin.get('/api/rabc/roles')).status, 403);
     await app.models.User.update({ role_id: 1, is_active: 0 }, { where: { username: USERS.admin } });
-    assert.equal((await admin.get('/api/rabc/roles')).status, 403);
+    assert.equal((await admin.get('/api/rabc/roles')).status, 401);
     await app.models.User.update({ is_active: 1 }, { where: { username: USERS.admin } });
   });
 

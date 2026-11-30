@@ -109,6 +109,58 @@ describe('accounts', () => {
     });
   }
 
+  describe('roles the application depends on', () => {
+    const rename = (id, role_name) => app.admin.put(`/api/rabc/roles/${id}`, { json: { role_name } });
+    const remove = (id) => app.admin.delete(`/api/rabc/roles/${id}`);
+    const nameOf = async (id) => (await app.models.Role.findByPk(id, { raw: true }))?.role_name;
+
+    test('the administrator role cannot be deleted', async () => {
+      const res = await remove(1);
+      assert.equal(res.status, 400);
+      assert.match(res.body.message, /built in/);
+      assert.equal(await nameOf(1), 'administrator');
+      assert.equal((await app.admin.get('/api/rabc/roles')).status, 200, 'admin access remains');
+    });
+
+    test('other administrator role names are protected too', async () => {
+      const role = await app.models.Role.create({ role_name: 'superadmin' });
+      assert.equal((await remove(role.role_id)).status, 400);
+      assert.equal((await rename(role.role_id, 'nobody')).status, 400);
+    });
+
+    test('the administrator role cannot be renamed, only described', async () => {
+      for (const name of ['boss', 'Administrator', 'administrator ']) {
+        assert.equal((await rename(1, name)).status, 400, name);
+      }
+      const res = await app.admin.put('/api/rabc/roles/1', { json: { role_name: 'administrator', description: 'new text' } });
+      assert.equal(res.status, 200);
+      assert.equal(await nameOf(1), 'administrator');
+    });
+
+    test('the role given to new users stays, even when nobody holds it', async () => {
+      const staff = await app.models.User.findAll({ where: { role_id: 2 }, raw: true });
+      const ids = staff.map((u) => u.user_id);
+      await app.models.User.update({ role_id: null }, { where: { user_id: ids } });
+      assert.equal((await remove(2)).status, 400);
+      assert.equal((await rename(2, 'personnel')).status, 400);
+      await app.models.User.update({ role_id: 2 }, { where: { user_id: ids } });
+    });
+
+    test('a role that is in use cannot be deleted; its users keep it', async () => {
+      const role = await app.models.Role.create({ role_name: 'zz-in-use' });
+      const holder = await app.models.User.create({
+        username: 'holder', email: 'holder@example.test', password_hash: 'x', role_id: role.role_id,
+      });
+      const res = await remove(role.role_id);
+      assert.equal(res.status, 400);
+      assert.match(res.body.message, /assigned to existing users/);
+      assert.equal((await app.models.User.findByPk(holder.user_id, { raw: true })).role_id, role.role_id);
+
+      await app.models.User.destroy({ where: { user_id: holder.user_id } });
+      assert.equal((await remove(role.role_id)).status, 200);
+    });
+  });
+
   describe('role permissions', () => {
     const link = (json) => app.admin.post('/api/rabc/roles/permissions', { json });
 
@@ -127,15 +179,13 @@ describe('accounts', () => {
       }
     });
 
-    test('removing a link is unreachable', { todo: 'known bug: /roles/:id captures /roles/permissions' }, async () => {
-      const res = await app.admin.delete('/api/rabc/roles/permissions', { json: { role_id: 2, permission_id: 1 } });
-      assert.notEqual(res.status, 500);
-    });
-
-    test('a role that is in use cannot be deleted', { todo: 'known bug: users.role_id is set to NULL instead' }, async () => {
-      const role = await app.models.Role.create({ role_name: 'zz-in-use' });
-      await app.models.User.create({ username: 'holder', email: 'holder@example.test', password_hash: 'x', role_id: role.role_id });
-      assert.equal((await app.admin.delete(`/api/rabc/roles/${role.role_id}`)).status, 400);
+    test('a link can be removed again', async () => {
+      const { permission_id } = await app.models.Permission.findOne({ where: { permission_name: 'station:read' }, raw: true });
+      await link({ role_id: 2, permission_id });
+      const remove = () => app.admin.delete('/api/rabc/roles/permissions', { json: { role_id: 2, permission_id } });
+      assert.equal((await remove()).status, 200);
+      assert.equal(await app.models.RolePermission.count({ where: { role_id: 2, permission_id } }), 0);
+      assert.equal((await remove()).status, 404);
     });
   });
 });

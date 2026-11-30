@@ -98,11 +98,11 @@ describe('hostile input', () => {
     test('photo delete only removes the station’s own uploads', async () => {
       const target = path.join(SERVER_DIR, 'package.json');
       for (const photoPath of ['/uploads/../../package.json', '../package.json', '/uploads/..\\..\\package.json', target]) {
-        const res = await app.staff.delete('/api/stasiun/AAI/photo', { json: { photoPath } });
+        const res = await app.editor.delete('/api/stasiun/AAI/photo', { json: { photoPath } });
         assert.ok([400, 404].includes(res.status), photoPath);
       }
       await app.models.Stasiun.update({ photo_shelter: '/uploads/../../package.json' }, { where: { kode_stasiun: 'ABJI' } });
-      await app.staff.delete('/api/stasiun/ABJI/photo', { json: { photoPath: '/uploads/../../package.json' } });
+      await app.editor.delete('/api/stasiun/ABJI/photo', { json: { photoPath: '/uploads/../../package.json' } });
       assert.ok(fs.existsSync(target));
     });
 
@@ -136,7 +136,7 @@ describe('hostile input', () => {
 
   describe('S5: uploads', () => {
     const upload = (name, content, type = 'image/png') =>
-      app.staff.post('/api/stasiun/AAI/upload-photo', { form: fileForm('photo', name, type, content) });
+      app.editor.post('/api/stasiun/AAI/upload-photo', { form: fileForm('photo', name, type, content) });
 
     test('pages and scripts disguised as images are refused', async () => {
       for (const [name, content] of [['x.html', '<script>alert(1)</script>'], ['x.svg', '<svg onload="alert(1)"/>'], ['x.png', 'MZ']]) {
@@ -153,7 +153,7 @@ describe('hostile input', () => {
         assert.equal(served.headers.get('x-content-type-options'), 'nosniff');
         assert.match(served.headers.get('content-security-policy'), /sandbox/);
       } finally {
-        await app.staff.delete('/api/stasiun/AAI/photo', { json: { photoPath } });
+        await app.editor.delete('/api/stasiun/AAI/photo', { json: { photoPath } });
       }
     });
 

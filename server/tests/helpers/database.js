@@ -2,8 +2,13 @@
 import { TEST_DB, VERBOSE } from './setup.js';
 
 export const PASSWORD = 'Passw0rd!test';
-/** Accounts created by `resetDatabase`. `editor` holds the two permissions that routes check. */
+/** Accounts created by `resetDatabase`. `editor` holds every permission that a route checks. */
 export const USERS = { admin: 'test_admin', staff: 'test_staff', editor: 'test_editor', disabled: 'test_disabled' };
+
+export const EDITOR_PERMISSIONS = [
+  'station:update', 'station:import', 'station_photo:upload', 'station_photo:delete',
+  'station_document:upload', 'station_document:update', 'station_document:delete', 'station_history:update',
+];
 
 /** The models, after checking that they point at the throwaway database. */
 export const loadModels = async () => {
@@ -29,10 +34,7 @@ const addAccounts = async () => {
   const { Role, Permission, RolePermission, User } = await loadModels();
   const bcrypt = (await import('bcrypt')).default;
   const editor = await Role.create({ role_name: 'test-editor' });
-  const permissions = await Permission.findAll({
-    where: { permission_name: ['station:update', 'station_history:update'] },
-    raw: true,
-  });
+  const permissions = await Permission.findAll({ where: { permission_name: EDITOR_PERMISSIONS }, raw: true });
   await RolePermission.bulkCreate(
     permissions.map(({ permission_id }) => ({ role_id: editor.role_id, permission_id }))
   );

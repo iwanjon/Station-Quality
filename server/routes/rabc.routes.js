@@ -17,13 +17,13 @@ router.post('/permissions', permissions.create);
 router.put('/permissions/:id', permissions.update);
 router.delete('/permissions/:id', permissions.remove);
 
+// Before '/roles/:id', which would otherwise capture "permissions" as an id.
+router.post('/roles/permissions', assignPermissionToRole);
+router.delete('/roles/permissions', removePermissionFromRole); // ids in the body
+
 router.get('/roles', roles.list);
 router.post('/roles', roles.create);
 router.put('/roles/:id', roles.update);
 router.delete('/roles/:id', roles.remove);
-
-router.post('/roles/permissions', assignPermissionToRole);
-// KNOWN BUG: unreachable, because DELETE /roles/:id above matches first. Order kept on purpose.
-router.delete('/roles/permissions', removePermissionFromRole); // ids in the body
 
 export default router;

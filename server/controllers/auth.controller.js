@@ -3,11 +3,12 @@ import jwt from 'jsonwebtoken';
 import { Op } from 'sequelize';
 import { User } from '../models/index.js';
 import { JWT_SECRET, SESSION_HOURS } from '../config/env.js';
+import { DEFAULT_ROLE_ID } from '../config/roles.js';
+import { createSession, endSession } from '../services/session.service.js';
 import { isScalar, isValidEmail, isValidPassword } from '../utils/validators.js';
 import { sendFailure } from '../utils/response.js';
 
 const SALT_ROUNDS = 10;
-const DEFAULT_ROLE_ID = 2; // "staff" in the seed data
 
 // SECURITY: `secure` is off, so the cookie also travels over plain HTTP (finding S7).
 const COOKIE_OPTIONS = { httpOnly: true, sameSite: 'lax', secure: false };
@@ -130,7 +131,8 @@ export const login = async (req, res) => {
       return sendFailure(res, 401, 'Invalid credentials');
     }
 
-    const token = jwt.sign({ userId: user.user_id, roleId: user.role_id }, JWT_SECRET, {
+    const sid = await createSession(user.user_id);
+    const token = jwt.sign({ userId: user.user_id, sid }, JWT_SECRET, {
       expiresIn: `${SESSION_HOURS}h`,
     });
     res.cookie('token', token, { ...COOKIE_OPTIONS, maxAge: SESSION_HOURS * 60 * 60 * 1000 });
@@ -144,7 +146,23 @@ export const login = async (req, res) => {
   }
 };
 
-export const logout = (req, res) => {
-  res.clearCookie('token', COOKIE_OPTIONS);
-  res.status(200).json({ success: true, message: 'Logout successful' });
+/** The session id in the request's token, if the token was issued by this server. */
+const sessionOf = (req) => {
+  try {
+    return jwt.verify(req.cookies?.token, JWT_SECRET, { ignoreExpiration: true }).sid;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Ends the session on the server, so a copy of the token stops working too. */
+export const logout = async (req, res) => {
+  try {
+    res.clearCookie('token', COOKIE_OPTIONS);
+    const sid = sessionOf(req);
+    if (sid) await endSession(sid);
+    res.status(200).json({ success: true, message: 'Logout successful' });
+  } catch (error) {
+    serverError(res, 'Logout Error', error);
+  }
 };

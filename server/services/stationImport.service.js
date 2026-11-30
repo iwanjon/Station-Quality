@@ -2,6 +2,7 @@
 import { Op, fn } from 'sequelize';
 import { sequelize, Stasiun } from '../models/index.js';
 import logger from '../utils/logger.js';
+import { normalizeText } from '../utils/text.js';
 import { REFERENCES, FUZZY_MATCH, findOrCreateReference } from './stationReference.service.js';
 
 // Columns written for each station, in insert order. The *_id values are resolved from names.
@@ -83,9 +84,6 @@ export function parseStationRows(headers, dataLines) {
   return { stations, errors };
 }
 
-// How MySQL's accent and case insensitive collation sees a code.
-const normalizeCode = (code) => String(code).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-
 /** Codes from `stations` that are already in the database, found with one query. */
 export async function findExistingCodes(stations) {
   const codes = stations.map((station) => station.kode_stasiun);
@@ -94,8 +92,8 @@ export async function findExistingCodes(stations) {
     where: { kode_stasiun: { [Op.in]: codes } },
     raw: true,
   });
-  const existing = new Set(rows.map((row) => normalizeCode(row.kode_stasiun)));
-  return codes.filter((code) => existing.has(normalizeCode(code)));
+  const existing = new Set(rows.map((row) => normalizeText(row.kode_stasiun)));
+  return codes.filter((code) => existing.has(normalizeText(code)));
 }
 
 const insertStation = async (station, transaction) => {

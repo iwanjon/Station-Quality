@@ -48,26 +48,27 @@ describe('performance', () => {
     const cases = [
       ['station list', () => app.anonymous.get('/api/stasiun/public'), 1],
       ['stations with sensors', () => app.anonymous.get('/api/stasiun/public/sensor'), 3],
-      ['one station', () => app.staff.get('/api/stasiun/bycode?code=AAI'), 1],
+      ['one station (session + station)', () => app.staff.get('/api/stasiun/bycode?code=AAI'), 2],
       ['all history', () => app.anonymous.get('/api/history/public'), 1],
       ['latency report', () => app.anonymous.get('/api/latency/history/7days'), 1],
       ['availability', () => app.anonymous.get('/api/availability/public'), 1],
-      ['login', () => app.anonymous.post('/api/user/login', { json: { identifier: USERS.staff, password: PASSWORD } }), 1],
+      ['login (user, expired sessions, new session)', () => app.anonymous.post('/api/user/login', { json: { identifier: USERS.staff, password: PASSWORD } }), 3],
       ['permission check and update', () => app.editor.put('/api/stasiun/AAI', { json: { lokasi: 'x' } }), 4],
     ];
     for (const [name, request, expected] of cases) {
       test(name, async () => assert.equal(await countQueries(request), expected));
     }
 
+    // Session, permission and one lookup for all fifty codes.
     test('CSV import checks existing codes with one query', async () => {
       const headers = 'net,kode_stasiun,lintang,bujur,elevasi,lokasi,provinsi,upt_penanggung_jawab,status,tahun_instalasi,jaringan,prioritas,keterangan,accelerometer,digitizer_komunikasi,tipe_shelter,lokasi_shelter,penjaga_shelter,kondisi_shelter,assets_shelter,access_shelter,photo_shelter,penggantian_terakhir_alat,is_sample';
       const rows = Array.from({ length: 50 }, (_, i) => `IA,${i === 0 ? 'AAI' : `P${i}`}${','.repeat(22)}`);
       queries = 0;
-      const res = await app.staff.post('/api/stasiun/import-csv', {
+      const res = await app.editor.post('/api/stasiun/import-csv', {
         form: fileForm('csvFile', 'a.csv', 'text/csv', [headers, ...rows].join('\n')),
       });
       assert.equal(res.status, 400);
-      assert.equal(queries, 1);
+      assert.equal(queries, 3);
     });
   });
 

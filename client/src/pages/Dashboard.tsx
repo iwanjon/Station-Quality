@@ -216,14 +216,16 @@ const Dashboard = () => {
 
     const fetchStationTableData = async () => {
       try {
+        // This list also carries the seismometer found in the station history.
         const response = await axiosServer.get<Stasiun[]>(
-          "/api/stasiun/public"
+          "/api/stasiun/public/sensor"
         );
 
         if (!isMounted) return;
 
+        // The Accelerometer column still shows the installed flag (docs/next-fixes.md).
         const stations = Array.isArray(response.data)
-          ? response.data
+          ? response.data.map((station) => ({ ...station, accelerometer: station.status_accelerometer }))
           : [];
 
         setStationTableData(stations);

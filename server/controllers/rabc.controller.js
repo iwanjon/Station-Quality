@@ -1,5 +1,6 @@
 // Roles, permissions and the links between them.
-import { Role, Permission, RolePermission } from '../models/index.js';
+import { sequelize, Role, Permission, RolePermission, User } from '../models/index.js';
+import { isProtectedRole } from '../config/roles.js';
 import { sendFailure } from '../utils/response.js';
 import { isScalar } from '../utils/validators.js';
 
@@ -11,8 +12,12 @@ const serverError = (res, action, error) => {
 /** The MySQL error code behind a Sequelize error. */
 const databaseCode = (error) => error.parent?.code;
 
-/** Handlers for a table made of an id, a unique name and a description. */
-const namedResource = ({ model, idColumn, nameColumn, label, inUseMessage }) => {
+/**
+ * Handlers for a table made of an id, a unique name and a description.
+ * @param {(row: object, name: string) => (string|null)} [options.renameProblem]   why a row cannot take a new name
+ * @param {(row: object, transaction: object) => Promise<string|null>} [options.removalProblem]  why a row must stay
+ */
+const namedResource = ({ model, idColumn, nameColumn, label, renameProblem, removalProblem }) => {
   const plural = model.tableName;
   const singular = label.toLowerCase();
   const missingName = `${nameColumn} is required`;
@@ -56,6 +61,12 @@ const namedResource = ({ model, idColumn, nameColumn, label, inUseMessage }) => 
         const { [nameColumn]: name, description } = req.body;
         if (!name) return sendFailure(res, 400, missingName);
 
+        if (renameProblem) {
+          const row = await model.findOne({ where: { [idColumn]: id }, raw: true });
+          const problem = row && renameProblem(row, name);
+          if (problem) return sendFailure(res, 400, problem);
+        }
+
         const [matched] = await model.update(
           { [nameColumn]: name, description: description || null },
           { where: { [idColumn]: id } }
@@ -70,13 +81,20 @@ const namedResource = ({ model, idColumn, nameColumn, label, inUseMessage }) => 
     // Links in role_permissions are removed by ON DELETE CASCADE.
     remove: async (req, res) => {
       try {
-        const deleted = await model.destroy({ where: { [idColumn]: req.params.id } });
+        const where = { [idColumn]: req.params.id };
+        const { problem, deleted } = await sequelize.transaction(async (transaction) => {
+          if (removalProblem) {
+            // Locked until the delete is done, so the row cannot be put to use in between.
+            const row = await model.findOne({ where, transaction, lock: transaction.LOCK.UPDATE, raw: true });
+            const reason = row && (await removalProblem(row, transaction));
+            if (reason) return { problem: reason };
+          }
+          return { deleted: await model.destroy({ where, transaction }) };
+        });
+        if (problem) return sendFailure(res, 400, problem);
         if (deleted === 0) return sendFailure(res, 404, notFound);
         res.json({ success: true, message: `${label} deleted successfully` });
       } catch (error) {
-        if (inUseMessage && databaseCode(error) === 'ER_ROW_IS_REFERENCED_2') {
-          return sendFailure(res, 400, inUseMessage);
-        }
         serverError(res, `deleting ${singular}`, error);
       }
     },
@@ -90,14 +108,21 @@ export const permissions = namedResource({
   label: 'Permission',
 });
 
-// KNOWN BUG: `users.role_id` is SET NULL on delete, so a role that is in use, including
-// "administrator", is deleted and its users lose their role. `inUseMessage` never applies.
 export const roles = namedResource({
   model: Role,
   idColumn: 'role_id',
   nameColumn: 'role_name',
   label: 'Role',
-  inUseMessage: 'Cannot delete role because it is assigned to existing users. Reassign users first.',
+  renameProblem: (role, name) =>
+    isProtectedRole(role) && name !== role.role_name
+      ? `The role "${role.role_name}" is built in and cannot be renamed.`
+      : null,
+  // The database would set `users.role_id` to NULL, so this has to be checked here.
+  removalProblem: async (role, transaction) => {
+    if (isProtectedRole(role)) return `The role "${role.role_name}" is built in and cannot be deleted.`;
+    const users = await User.count({ where: { role_id: role.role_id }, transaction });
+    return users > 0 ? 'Cannot delete role because it is assigned to existing users. Reassign users first.' : null;
+  },
 });
 
 /** The ids of a role/permission link, or null when either is missing or not a single value. */

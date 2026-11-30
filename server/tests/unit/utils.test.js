@@ -7,6 +7,9 @@ const { imageExtension } = await import('../../utils/imageType.js');
 const { ensureTrailingSlash, ensureCleanStartingSlash } = await import('../../utils/pathHelper.js');
 const { ISO_DATE_PATTERN, toUtcDateString } = await import('../../utils/dates.js');
 const { resolveStoredPath, newStoredPath } = await import('../../services/documentStorage.service.js');
+const { normalizeText } = await import('../../utils/text.js');
+const { isAdminRole, isProtectedRole } = await import('../../config/roles.js');
+const { parseResponseName, describeSensor, sensorLabel } = await import('../../utils/sensorLabel.js');
 
 describe('validators', () => {
   test('e-mail addresses', () => {
@@ -22,6 +25,55 @@ describe('validators', () => {
   test('only single values are scalar', () => {
     for (const ok of ['a', '', 0, 5]) assert.equal(isScalar(ok), true);
     for (const bad of [null, undefined, true, [], ['a'], {}]) assert.equal(isScalar(bad), false);
+  });
+});
+
+describe('roles and text', () => {
+  test('which roles are administrators or built in', () => {
+    for (const name of ['admin', 'superadmin', 'administrator']) assert.equal(isAdminRole(name), true, name);
+    for (const name of ['staff', 'Administrator', '', undefined]) assert.equal(isAdminRole(name), false, name);
+    assert.equal(isProtectedRole({ role_id: 2, role_name: 'staff' }), true);
+    assert.equal(isProtectedRole({ role_id: 7, role_name: 'admin' }), true);
+    assert.equal(isProtectedRole({ role_id: 7, role_name: 'editor' }), false);
+  });
+
+  test('text is compared without case and accents', () => {
+    assert.equal(normalizeText('Ána_Ç'), 'ana_c');
+  });
+});
+
+describe('sensor labels', () => {
+  test('maker and model are read from the response name', () => {
+    const cases = {
+      'NRL/Nanometrics/TrilliumCompact20.20.753/1': ['Nanometrics', 'TrilliumCompact20'],
+      'NRL/Nanometrics/Trillium120PH_EG3_SG1203_LP120_STgroundVel/1': ['Nanometrics', 'Trillium120PH'],
+      'NRL/Streckeisen/STS3.120.1500/1': ['Streckeisen', 'STS3'],
+      'NRL/Streckeisen/STS-2.5_LP120_SG1500_STgroundVel/1': ['Streckeisen', 'STS-2.5'],
+      'NRL/Guralp/CMG3T.120.1500/1': ['Guralp', 'CMG3T'],
+      'NRL/ResponsePAZ/Nanometrics_Trillium120P_LP120_SG1201_STgroundVel/0': ['Nanometrics', 'Trillium120P'],
+      'GFZ:IA1980:Trillium-120/g=1200': [null, 'Trillium-120'],
+      'GFZ:IA1980:CMG-3T/100/g=1500': [null, 'CMG-3T'],
+      'BMKG:STS-2/N/g=1500': [null, 'STS-2'],
+    };
+    for (const [name, [maker, model]] of Object.entries(cases)) {
+      assert.deepEqual(parseResponseName(name), { maker, model }, name);
+    }
+  });
+
+  test('names that say nothing about the instrument', () => {
+    for (const name of ['IA.BATI.BHZ.2026.070.03.22.44', 'ResponsePAZ/20260311040821.422047.14', 'null', '', null, 5]) {
+      assert.deepEqual(parseResponseName(name), { maker: null, model: null }, String(name));
+    }
+  });
+
+  test('the stored name is preferred; internal ids are never shown', () => {
+    const label = (sensor_name, response_name) => sensorLabel(describeSensor({ sensor_name, response_name }));
+    assert.equal(label('VBB', 'GFZ:IA1980:Trillium-120/g=1200'), 'VBB - Trillium-120');
+    assert.equal(label('Sensor/20250514103259.95107.7', 'NRL/Guralp/CMG3T.120.1500/1'), 'Guralp - CMG3T');
+    assert.equal(label('EQMet', null), 'EQMet');
+    assert.equal(label('Sensor/20260311040821.42196.13', 'GFZ:IA1980:BBVS-120/g=2000'), 'BBVS-120');
+    assert.equal(label('Sensor/20260311040821.42196.13', 'IA.BATI.BHZ.2026.070'), 'Unknown');
+    assert.equal(label(null, null), 'Unknown');
   });
 });
 

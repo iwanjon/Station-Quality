@@ -21,6 +21,23 @@ export const LATENCY_SOURCE_URL =
 export const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_fallback_key';
 export const SESSION_HOURS = 8;
 
+/** Failed logins allowed per window before the server answers 429. */
+export const LOGIN_LIMIT = {
+  windowMinutes: 15,
+  perAccountAndAddress: Number(env.LOGIN_MAX_ATTEMPTS) || 10,
+  perAddress: 50,
+  perAccount: 100,
+};
+
+/**
+ * Number of reverse proxies in front of the server. The client address, which the login limit
+ * relies on, is taken from X-Forwarded-For when this is above 0. Set `TRUST_PROXY=0` if clients
+ * connect directly, or they can fake their address.
+ */
+export const TRUST_PROXY = env.TRUST_PROXY === undefined || env.TRUST_PROXY === ''
+  ? 1
+  : Number(env.TRUST_PROXY) || 0;
+
 export const API_BASE_URL = process.env.API_BASE_URL;
 export const API_KEY = process.env.API_KEY;
 

@@ -20,10 +20,10 @@ router.get('/foreign-key-options', getForeignKeyOptions);
 router.get('/bycode', getStasiunByCode); // ?code=XXX
 router.get('/recent-updates', getRecentUpdates);
 
-// SECURITY: only the update route checks a permission (finding S6).
+// Permissions are checked before any upload is read.
 router.put('/:code', requirePermissions('station:update'), updateStasiunByCode);
-router.post('/import-csv', csvUpload, importStationsFromCSV);
-router.post('/:code/upload-photo', photoUpload, uploadSitePhoto);
-router.delete('/:code/photo', deleteSitePhoto);
+router.post('/import-csv', requirePermissions('station:import'), csvUpload, importStationsFromCSV);
+router.post('/:code/upload-photo', requirePermissions('station_photo:upload'), photoUpload, uploadSitePhoto);
+router.delete('/:code/photo', requirePermissions('station_photo:delete'), deleteSitePhoto);
 
 export default router;

@@ -9,7 +9,12 @@ npm run dev          # http://localhost:5000
 npm test             # see TESTING.md
 ```
 
+Users who are not administrators can only read until their role gets permissions:
+`npm run role:permissions -- staff grant station:import`.
+
 - [DATABASE.md](DATABASE.md): models, migrations, existing databases, writing queries
+- [../docs/upgrade-from-ddbbab3.md](../docs/upgrade-from-ddbbab3.md): updating a deployed server
+- [../docs/next-fixes.md](../docs/next-fixes.md): what to fix next
 - [TESTING.md](TESTING.md): running and writing tests
 - [.env.example](.env.example): settings
 

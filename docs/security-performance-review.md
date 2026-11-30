@@ -1,5 +1,7 @@
 # Security and performance review: `server` and `client`
 
+**For the order of the remaining work, read [next-fixes.md](next-fixes.md).**
+
 Date: 2026-11-28. **Internal document.** It describes open vulnerabilities, so do not push it to a
 public repository before the critical items are fixed.
 
@@ -24,6 +26,9 @@ condition) and P9 is mostly fixed (the import check and the availability task us
 names below that mention `queries/` or SQL describe the code before this change. Open findings are
 written as `todo` tests in `server/tests/security/known-gaps.test.js`.
 
+**Second update 2026-11-29.** S6 and S15 are fixed, and parts of S7 and S12 (marked below).
+The descriptions show how each worked before the fix.
+
 ## Summary
 
 | ID | Severity | Finding | Evidence | Status |
@@ -33,16 +38,16 @@ written as `todo` tests in `server/tests/security/known-gaps.test.js`.
 | S3 | Critical | Photo delete removes arbitrary files on the server | Reproduced | **Fixed** |
 | S4 | Critical | Anonymous requests can reach any upstream API path with the service token | Reproduced | **Fixed** |
 | S5 | High | Uploaded HTML is served and runs on the API origin | Reproduced | **Fixed** |
-| S6 | High | Some write routes have no permission check | Reproduced | Open |
-| S7 | High | Weak session and password handling | Reproduced / Code | Open |
+| S6 | High | Some write routes have no permission check | Reproduced | **Fixed** |
+| S7 | High | Weak session and password handling | Reproduced / Code | Partly fixed |
 | S8 | High | Secrets committed to the repository | Code | Open |
 | S9 | High | `history_app` accepts writes without authentication | Reproduced | Open |
 | S10 | High | Vulnerable dependencies | Audit | Server fixed, client open |
 | S11 | Medium | Anonymous callers control caching and heavy requests | Reproduced | Open |
-| S12 | Medium | Information disclosure and missing security headers | Reproduced | Open |
+| S12 | Medium | Information disclosure and missing security headers | Reproduced | Partly fixed |
 | S13 | Low | CSV formula injection and third-party requests in the client | Code | Open |
 | S14 | Medium | The client container serves the Vite development server | Code | Open |
-| S15 | High | Deleting the `administrator` role succeeds and removes all admin access | Reproduced | Open |
+| S15 | High | Deleting the `administrator` role succeeds and removes all admin access | Reproduced | **Fixed** |
 
 The descriptions of S1 to S5 show how each worked **before** the fix. A deployed server stays
 exposed until the new code is released. Check it for signs of earlier abuse: unknown accounts,
@@ -128,25 +133,35 @@ neutralises files uploaded earlier.
 
 ### S6. Missing authorization (High)
 
-Only station update and history update call `requirePermissions`. Any logged-in user can still
-import stations and upload or delete photos and documents (confirmed with a `staff` account).
-`role_permissions` is empty, so decide the intended matrix first. Per-UPT station filtering exists
-only as removed commented-out code. Role management is covered by the S1 fix.
+Only station update and history update checked a permission. Any logged-in user could import
+stations and upload or delete photos and documents.
+
+**Fixed.** Every route that changes data now requires a permission: `station:update`,
+`station:import`, `station_photo:upload`, `station_photo:delete`, `station_document:upload`,
+`station_document:update`, `station_document:delete`, `station_history:update`. Administrators
+pass all checks; no other role has any by default. Grant them with `npm run role:permissions`.
+Per-UPT station filtering still does not exist.
 
 ### S7. Sessions and passwords (High)
 
-| Issue | Evidence |
-|---|---|
-| A token still works after logout, after the account is disabled and after it is deleted (up to 8 h) | Reproduced |
-| No login throttling: 100 wrong passwords in 8.7 s, all answered normally | Reproduced |
-| Minimum password length is 4 | Code |
-| `JWT_SECRET` falls back to a public constant if unset; the local value is 13 characters | Code |
-| Cookie has `secure: false`; the listed production origins are plain HTTP, so credentials travel unencrypted | Code |
-| The role id is trusted from the token, so role changes apply only after re-login | Code |
+| Issue | Evidence | Status |
+|---|---|---|
+| A token still works after logout, after the account is disabled and after it is deleted (up to 8 h) | Reproduced | **Fixed** |
+| No login throttling: 100 wrong passwords in 8.7 s, all answered normally | Reproduced | **Fixed** |
+| The role id is trusted from the token, so role changes apply only after re-login | Code | **Fixed** |
+| Minimum password length is 4 | Code | Open |
+| `JWT_SECRET` falls back to a public constant if unset; the local value is 13 characters | Code | Open |
+| Cookie has `secure: false`; the listed production origins are plain HTTP, so credentials travel unencrypted | Code | Open |
 
-Fix: serve over HTTPS and set `secure`; require a random secret of 32+ bytes and fail at start-up
-without it; rate limit login and registration; raise the password minimum; check the user is active
-on each request or keep a revocation list. `SameSite=Lax` already blocks cross-site form posts.
+**Fixed.** A token is accepted only while its session exists (a hash in `refresh_tokens`), and the
+account and its role are read from the database on every request. Logout deletes the session.
+Failed logins are limited per 15 minutes: 10 per account and address, 50 per address, 100 per
+account; the answer is 429. The counters are in memory, and the client address depends on
+`TRUST_PROXY`. A side effect of the per-account limit: someone can block an account for 15
+minutes by failing 100 times from several addresses.
+
+Still to do: serve over HTTPS and set `secure`; require a random secret of 32+ bytes and fail at
+start-up without it; raise the password minimum.
 
 ### S8. Committed secrets (High)
 
@@ -189,6 +204,9 @@ app does not use, but upgrading is still cheap. Run `npm audit fix` on a branch 
 - `X-Powered-By: Express` is sent; `Content-Security-Policy`, `X-Content-Type-Options`,
   `X-Frame-Options`, `Strict-Transport-Security` and `Referrer-Policy` are absent. Add `helmet`.
 
+**Headers fixed** with `helmet`; `X-Powered-By` is gone. Pictures under `/uploads` and
+`/api/image/public` stay usable from other sites. The error text and the IP addresses are open.
+
 ### S13. Client (Low)
 
 - CSV exports do not neutralise values starting with `=`, `+`, `-` or `@`, which spreadsheets run as
@@ -212,8 +230,10 @@ Fix: build with `npm run build` and serve `dist/` from a web server (the build n
 `ON DELETE SET NULL`; the "role is in use" message is never reached. Deleting role 1 leaves no
 administrator. Only an administrator can do this.
 
-- Fix: refuse when users hold the role, and never delete `administrator`.
-- Recovery: `npm run admin:create` after restoring the role with `npm run seed`.
+**Fixed.** Administrator roles and the default role for new users (id 2) cannot be deleted or
+renamed, and a role that users hold cannot be deleted. The check locks the role row, so a user
+cannot be added to it while it is being deleted. Deleting directly in the database is not
+covered.
 
 ### Checked and found sound
 
@@ -270,11 +290,6 @@ React Strict Mode doubles effects.
 Fixing C3, C4, C5, C7 or C11 changes which requests the browser makes, so they were left out of the
 refactor.
 
-## Suggested order of work
+## Order of work
 
-1. **Urgent:** deploy the S1 to S5 fixes and rotate the secrets in S8.
-2. **Hardening:** S6, S7, S9, S10, S11, S12, S14.
-3. **Quick speed wins with no behaviour change:** P1, P6, C1, C3 (unused calls), C4, C5.
-4. **Larger changes:** P2, P4, P5, C2, C6.
-
-Each item in groups 1 to 3 fits in its own small commit that can be tested separately.
+See [next-fixes.md](next-fixes.md).

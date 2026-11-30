@@ -28,5 +28,8 @@
   {"permission_name":"role:update","description":"Modify existing user roles"},
   {"permission_name":"role:delete","description":"Delete existing user roles"},
   {"permission_name":"role_permission:assign","description":"Assign specific permissions to a role"},
-  {"permission_name":"role_permission:revoke","description":"Revoke permissions from a role"}
+  {"permission_name":"role_permission:revoke","description":"Revoke permissions from a role"},
+  {"permission_name":"station_document:upload","description":"Upload documents for a station"},
+  {"permission_name":"station_document:update","description":"Edit the description of a station document"},
+  {"permission_name":"station_document:delete","description":"Delete station documents"}
 ]

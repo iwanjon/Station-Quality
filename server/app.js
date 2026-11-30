@@ -2,10 +2,12 @@ import 'dotenv/config';
 import express, { json } from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { requireAuth, requireAdmin } from './middlewares/auth.js';
+import { TRUST_PROXY } from './config/env.js';
 import logger from './utils/logger.js';
 
 import authRoutes from './routes/auth.routes.js';
@@ -37,13 +39,33 @@ const ALLOWED_ORIGINS = [
 ];
 
 const app = express();
-app.set('trust proxy', 1);
+app.set('trust proxy', TRUST_PROXY);
+
+// Pictures may be shown by the client even when it is served from another site.
+const SHAREABLE = { 'Cross-Origin-Resource-Policy': 'cross-origin' };
 
 // Uploaded files are user content: never sniff their type, and never let one run as a page.
 const UPLOAD_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+  ...SHAREABLE,
 };
+
+// Security headers on every response; also removes X-Powered-By. This is an API, so nothing it
+// returns may load other content or be put in a frame.
+app.use(helmet({
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"],
+      frameAncestors: ["'none'"],
+    },
+  },
+  crossOriginResourcePolicy: { policy: 'same-site' },
+  frameguard: { action: 'deny' },
+}));
 
 app.use(json());
 app.use('/uploads', express.static(path.join(__dirname, 'public/uploads'), {
@@ -65,6 +87,10 @@ app.use(cookieParser());
 app.use('/api/user', authRoutes);
 app.use('/api/stasiun/public', publicStasiunRoutes);
 app.use('/api/history/public', publicStationHistoryRoutes);
+app.use('/api/image/public', (req, res, next) => {
+  res.set(SHAREABLE);
+  next();
+});
 app.use('/api/image/public', qcImageRoutes);
 app.use('/api/qc/public', publicQcRoutes);
 app.use('/api/dashboard', dashboardRoutes);

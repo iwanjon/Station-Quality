@@ -76,16 +76,16 @@ Add `$env:DB_LOG = 'true'` to see the SQL statements too.
 ## 3. Read the results
 
 ```
-ℹ tests 136
-ℹ pass 127
+ℹ tests 166
+ℹ pass 162
 ℹ fail 0
-ℹ todo 9
+ℹ todo 4
 ```
 
 - **pass / fail**: a change is ready only when `fail` is 0. Each failure prints the test name, the
   file and line, and the `actual` and `expected` values.
 - **todo**: tests of problems that are known and not fixed yet. They show a red cross with a
-  label such as `# S7`, but do not fail the run. See section 6.
+  label such as `# S11`, but do not fail the run. See section 6.
 
 ## 4. What is covered
 
@@ -96,7 +96,8 @@ tests/
   database/     migrations on empty and existing databases, schema check, dates and time zone
   integration/  stations, update, CSV import, photos, documents, accounts, roles,
                 history, availability, latency, upstream relays, scheduled tasks, CLI scripts
-  security/     who may call each route, tokens, cookies, CORS, injection, file paths, uploads
+  security/     who may call each route, permissions, sessions, login limit, headers, injection,
+                file paths, uploads
   performance/  queries per request, response times, concurrent requests
 ```
 
@@ -107,7 +108,7 @@ permissions, and four accounts.
 |---|---|---|
 | `app.anonymous` | not logged in | public routes |
 | `app.staff` | `test_staff` | signed-in routes |
-| `app.editor` | `test_editor` | also update stations and history |
+| `app.editor` | `test_editor` | also change stations, photos, documents and history |
 | `app.admin` | `test_admin` | everything |
 
 All test accounts use the password `Passw0rd!test`. It exists only in the test database.
@@ -167,6 +168,7 @@ Rules:
 | Change | Do this |
 |---|---|
 | New route | Add it to the access list in `tests/security/access.test.js` (the test fails until you do), then add integration tests |
+| New permission | Add it to a migration and `seeders/data/permissions.json`, to `EDITOR_PERMISSIONS` in `tests/helpers/database.js` and to `PERMISSION_ROUTES` in the access test |
 | New column | Follow [DATABASE.md](DATABASE.md), run `npm run test:db` |
 | New business rule | Unit test in `tests/unit/` |
 | New query in a request | Add or update its query count in `tests/performance/` |
@@ -174,10 +176,11 @@ Rules:
 
 ## 6. Known problems kept as `todo` tests
 
-`tests/security/known-gaps.test.js` and two tests in `tests/integration/accounts.test.js` describe
-the behaviour that is wanted but missing. IDs refer to `docs/security-performance-review.md`.
+`tests/security/known-gaps.test.js` describes behaviour that is wanted but missing. IDs refer to
+`docs/security-performance-review.md`; the order of work is in `docs/next-fixes.md`.
 
-When you fix one, delete its `{ todo: ... }` option. From then on the test protects the fix.
+When you fix one, move the test next to the other tests of its feature and delete its
+`{ todo: ... }` option. From then on the test protects the fix.
 
 ## 7. Performance tests
 
@@ -197,6 +200,7 @@ When you fix one, delete its `{ todo: ... }` option. From then on the test prote
 | `ECONNREFUSED ... 3306` | MySQL is not running |
 | Many unrelated failures | Two test runs at the same time, or something else using the test database |
 | Only timing tests fail | Slow machine: set `PERF_FACTOR` |
+| A test gets 429 | Too many failed logins in one file: send another `x-forwarded-for` header or use another account |
 | The run does not end | Keep `--test-force-exit`; the Redis client retries in the background |
 
 ## 9. Running in CI (example)

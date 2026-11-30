@@ -1,45 +1,43 @@
 import jwt from 'jsonwebtoken';
-import { User, Role, Permission, RolePermission } from '../models/index.js';
+import { Permission, RolePermission } from '../models/index.js';
 import { JWT_SECRET } from '../config/env.js';
+import { isAdminRole } from '../config/roles.js';
+import { findSessionUser } from '../services/session.service.js';
 import { sendFailure } from '../utils/response.js';
 
-// Roles that pass every permission check, recognised by name.
-const ADMIN_ROLES = new Set(['admin', 'superadmin', 'administrator']);
-
-/** Requires a valid session cookie and exposes its payload as `req.user`. */
-export const requireAuth = (req, res, next) => {
+/**
+ * Requires a valid token whose session is still open.
+ * Sets `req.user` to `{ userId, roleId, roleName }` as they are in the database now.
+ */
+export const requireAuth = async (req, res, next) => {
   const token = req.cookies?.token;
   if (!token) return sendFailure(res, 401, 'No token provided');
 
+  const rejected = () => sendFailure(res, 401, 'Invalid or expired token');
+  let claims;
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
+    claims = jwt.verify(token, JWT_SECRET);
   } catch {
-    return sendFailure(res, 401, 'Invalid or expired token');
+    return rejected();
   }
-  next();
-};
 
-/**
- * Requires an active administrator. Use after `requireAuth`.
- * Reads the database rather than the token, so demoted or disabled accounts lose access at once.
- */
-export const requireAdmin = async (req, res, next) => {
   try {
-    const user = await User.findOne({
-      attributes: ['user_id'],
-      where: { user_id: req.user.userId ?? null, is_active: 1 },
-      include: [{ model: Role, as: 'role', attributes: ['role_name'], required: true }],
-      raw: true,
-      nest: true,
-    });
-    if (!ADMIN_ROLES.has(user?.role.role_name)) {
-      return sendFailure(res, 403, 'Forbidden: administrator access required.');
-    }
+    const user = await findSessionUser(claims.sid, claims.userId);
+    if (!user) return rejected();
+    req.user = user;
     next();
   } catch (error) {
-    console.error('Admin Check Error:', error);
+    console.error('Session Check Error:', error);
     sendFailure(res, 500, 'Internal server error');
   }
+};
+
+/** Requires an administrator. Use after `requireAuth`. */
+export const requireAdmin = (req, res, next) => {
+  if (!isAdminRole(req.user.roleName)) {
+    return sendFailure(res, 403, 'Forbidden: administrator access required.');
+  }
+  next();
 };
 
 const grantedPermissions = async (roleId, names) => {
@@ -61,6 +59,7 @@ const grantedPermissions = async (roleId, names) => {
 
 /**
  * Requires permissions for the signed-in user's role. Use after `requireAuth`.
+ * Administrators pass every check.
  * @param {string|string[]} requiredPermissions
  * @param {boolean} requireAll  true: every permission is needed. false: any one is enough.
  */
@@ -69,11 +68,8 @@ export const requirePermissions = (requiredPermissions, requireAll = true) => {
 
   return async (req, res, next) => {
     try {
-      const { roleId } = req.user;
-      const role = await Role.findOne({ attributes: ['role_name'], where: { role_id: roleId ?? null }, raw: true });
-
-      // Throws, and so answers 500, when the role no longer exists (known bug).
-      if (ADMIN_ROLES.has(role.role_name) || names.length === 0) return next();
+      const { roleId, roleName } = req.user;
+      if (isAdminRole(roleName) || names.length === 0) return next();
 
       const granted = await grantedPermissions(roleId, names);
       const allowed = requireAll

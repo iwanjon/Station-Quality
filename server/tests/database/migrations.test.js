@@ -26,7 +26,7 @@ describe('database migrations', () => {
 
   test('an empty database gets every table', async () => {
     const applied = await migrate();
-    assert.deepEqual(applied.map((m) => m.name), ['001-baseline.js', '002-documents.js', '003-query-indexes.js']);
+    assert.deepEqual(applied.map((m) => m.name), ['001-baseline.js', '002-documents.js', '003-query-indexes.js', '004-document-permissions.js']);
     for (const model of Object.values(models.sequelize.models)) {
       assert.ok((await tables()).includes(String(model.getTableName()).toLowerCase()), model.name);
     }
@@ -109,12 +109,19 @@ describe('database migrations', () => {
     await migrate();
   });
 
-  test('the index migration can be undone and applied again', async () => {
+  test('later migrations can be undone and applied again', async () => {
     const migrator = createMigrator({ logger: undefined });
-    await migrator.down();
+    await migrator.down({ to: '003-query-indexes.js' });
     assert.ok(!(await indexNames('latency_history')).includes('idx_latency_history_recorded_at'));
     await migrator.up();
     assert.ok((await indexNames('latency_history')).includes('idx_latency_history_recorded_at'));
+  });
+
+  test('the document permissions exist after migrating, once', async () => {
+    const where = { permission_name: 'station_document:upload' };
+    assert.equal(await models.Permission.count({ where }), 1);
+    await runSeeders();
+    assert.equal(await models.Permission.count({ where }), 1);
   });
 
   test('the baseline cannot be undone', async () => {

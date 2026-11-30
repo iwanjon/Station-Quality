@@ -53,7 +53,7 @@ Windows 11. Set by the owner on 2026-11-28.
 | history_app | port 8000 |
 | React client | port 5173 |
 | Redis | not running; the server works without it |
-| App test account | `user01`, currently role `staff`. Password is not stored in the repo; ask the owner |
+| App test account | `user01`, role `administrator` (2026-11-29). Password is not stored in the repo; ask the owner |
 
 The database name lives in `server/.env` (`MYSQL_NAME`), `history_app/.env`
 (`SQLALCHEMY_DATABASE_URL`) and `privat_dashboard/adminpanel/.env` (`DATABASE_URL`). **Change all
@@ -108,6 +108,8 @@ npm run db:check         # models against the real tables
 node scripts/scheduler.js
 npm run admin:create -- <username>           # promote an existing user to administrator
 npm run admin:create -- <username> <email>   # create one; set ADMIN_PASSWORD (12+ characters)
+npm run role:permissions                     # roles and what they may do
+npm run role:permissions -- <role> grant|revoke <permission...>
 ```
 
 Guides: `server/TESTING.md` and `server/DATABASE.md`. **`npm test` erases the test database**
@@ -177,8 +179,9 @@ only differences were `GET /api/station-history/station/:id` now working, one da
 and unquoted file names in `Content-Disposition` (package update). Migrating a copy of the real
 database left all 25 existing tables unchanged. Single requests take about the same time, the
 latency report is about twice as fast, small requests under load are somewhat slower.
-Server tests: 127 pass, 9 `todo` (known gaps), 93% of lines run; 16 performance tests pass.
-`npm audit` reports nothing.
+After the security fixes the same day: 162 server tests pass, 4 `todo` (known gaps), 16
+performance tests pass, `npm audit` reports nothing, and a headless browser run of the client
+against the new server passed (login, photos, plots, logout, login limit).
 
 The server refactor and the S1-S5 fixes were verified earlier the same way.
 
@@ -222,7 +225,7 @@ in `.env.example`; keep only placeholders in those.
 
 | File | Keys |
 |---|---|
-| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN` |
+| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN` |
 | `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL` |
 | `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, plus the filler script URLs |
 | `privat_dashboard/adminpanel/.env` | `DEBUG`, `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS` |
@@ -245,7 +248,7 @@ path keys and `JWT_SECRET`; history update endpoints throw if the paths are unse
 | `migrations/`, `database/`, `seeders/data/` | Schema changes, migrator, seeder, schema check |
 | `middlewares/` | `auth.js`, `uploads.js` (all multer setup) |
 | `config/` | `env.js` (shared settings), `database.js` (Sequelize), `redisClient.js` |
-| `utils/` | `cacheHelper.js`, `response.js`, `dates.js`, `logger.js`, `pathHelper.js`, `validators.js` |
+| `utils/` | `sensorLabel.js` (seismometer "name - model" from `paz.name`), `cacheHelper.js`, `response.js`, `dates.js`, `logger.js`, `pathHelper.js`, `validators.js` |
 | `tests/` | `unit`, `database`, `integration`, `security`, `performance`, `helpers` |
 
 Sequelize ORM; the application has no hand written SQL.
@@ -271,7 +274,11 @@ Rules for new code:
 - Comments marked `SECURITY` or `KNOWN BUG` are deliberate leftovers; IDs refer to
   `docs/security-performance-review.md`.
 
-**Auth.** `POST /api/user/login` sets an 8h JWT in an httpOnly cookie `token`.
+**Auth.** `POST /api/user/login` sets an 8h JWT in an httpOnly cookie `token`. The token names a
+session stored (hashed) in `refresh_tokens`; `requireAuth` checks it on every request and reads the
+account and role from the database, so logout, disabling, deleting and role changes apply at once.
+Failed logins are limited (`middlewares/loginRateLimit.js`, in memory; set `TRUST_PROXY` correctly).
+`helmet` sets security headers; pictures under `/uploads` and `/api/image/public` are cross-origin.
 **Mount order in `app.js` is the access control**: everything mounted before
 `app.use(requireAuth)` is anonymous, everything after needs the cookie (unknown paths also 401).
 
@@ -287,13 +294,14 @@ Rules for new code:
 `/api/history/public` returns every history row (about 13.7 MB).
 
 **Permissions.** `requirePermissions(name, requireAll)` in `middlewares/auth.js` lets role names
-`admin`/`superadmin`/`administrator` through, otherwise checks `role_permissions`. It is applied
-only to `PUT /api/stasiun/:code` and `PUT /api/station-history/station/:id`. Seeds create roles
-`administrator` (1) and `staff` (2) and 30 permissions, but no `role_permissions` and no users.
-`requireAdmin` (same names, checked against the user's current row) guards registration and
-`/api/rabc`. Registration assigns role 2; use `npm run admin:create` for administrators. **As of
-2026-11-28 the local database has no administrator** (`user01` is `staff`).
-Per-UPT station filtering exists only as commented-out code.
+`admin`/`superadmin`/`administrator` through, otherwise checks `role_permissions`. Every route that
+changes data needs one: `station:update`, `station:import`, `station_photo:upload|delete`,
+`station_document:upload|update|delete`, `station_history:update`. Reading needs only a login.
+No role except the administrators has any by default; grant with `npm run role:permissions`.
+`requireAdmin` guards registration and `/api/rabc`. Registration assigns role 2
+(`config/roles.js`); use `npm run admin:create` for administrators. Administrator roles and role 2
+cannot be deleted or renamed, nor can a role in use be deleted. On 2026-11-29 the local `user01`
+is an administrator. Per-UPT station filtering does not exist.
 
 **Caching.** Redis is optional; without it requests go upstream. All access goes through
 `utils/cacheHelper.js`, except the TTL-aware logic in `fetchQCSummary`. The QC controller caches on
@@ -371,7 +379,7 @@ shows as a plain text box. Station Availability defaults to last month through t
 | `/station-quality` | StationQuality | active stations, QC summary, site detail (one request per station) |
 | `/station-availability[/:stationCode]` | StationAvailability(Detail) | `/api/availability` (a 12-month range takes tens of seconds upstream) |
 | `/station-map` | StationMap | stations with sensors, CSV template and import |
-| `/station-map/:stationCode` | StationMapDetail | station, history, photos, documents; only the site section is editable |
+| `/station-map/:stationCode` | StationMapDetail | station, history, photos, documents; the Station Information popup edits every field except the code |
 | `/station/:stationCode` | StationDetail | station list and `WebicorderSection` only (see below) |
 | `/station-daily/:stationCode` | StationDaily | daily QC, PSD/signal images (fetched as blobs) |
 | `/station-history/:stationCode` | StationHistory | history, PAZ, response plots, refresh |
@@ -410,7 +418,8 @@ History refresh: client -> `PUT /api/station-history/station/:stasiunId` -> Fast
 - **Data-loss trap:** if `INV_URL` differs from the row in `metadata_XML_path`, the next history
   PUT **deletes all `stasiun_history` rows for every station** and all response images. Check that
   they match before triggering an update, especially after switching databases.
-- `INV_URL` is no longer used to fetch. `download_inventory_from_api` hardcodes the FDSN client
+- `INV_URL` is no longer used to fetch (its server answered on 2026-11-29 with per-station SeisComP
+  XML, which includes sensor manufacturer and model). `download_inventory_from_api` hardcodes the FDSN client
   (`http://geof.bmkg.go.id`) and network `IA`, so `II` stations are not found. When the service is
   unreachable the location and accelerometer endpoints return an unhandled 500.
 - `instrument_meta` returns positional lists; callers index them (`i[1]` channel, `i[8]` active).
@@ -433,7 +442,7 @@ when a column changes. See `server/DATABASE.md`.
 
 Tables: `provinsi`, `upt`, `jaringan`, `stasiun`, `stasiun_history` (active when `end_date` is
 null), `availability`, `latency_history`, `metadata_XML_path`, `documents`, `roles`,
-`permissions`, `role_permissions`, `users` (bcrypt), `refresh_tokens` (unused), `migrations`,
+`permissions`, `role_permissions`, `users` (bcrypt), `refresh_tokens` (login sessions), `migrations`,
 `seeders`, plus Django's `auth_*`/`django_*`.
 
 Snapshot of `station_quality_control_25_06_2026` (recheck before relying on it): 567 stations (546
@@ -442,7 +451,7 @@ Snapshot of `station_quality_control_25_06_2026` (recheck before relying on it):
 network group or UPT. `digitizer_komunikasi` holds free-text equipment names.
 
 **The local database has not been migrated yet.** It matches `001-baseline`; `npm run migrate`
-adds `documents`, two indexes and the `SequelizeMeta` table. Until then the document endpoints
+adds `documents`, two indexes, three document permissions and the `SequelizeMeta` table. Until then the document endpoints
 answer 500. The old `migrations` and `seeders` tables are unused.
 
 Other dated copies on this machine (`..._22_06_2026`, `..._30_03_2026`) are not in use.
@@ -478,12 +487,8 @@ CORS origins are listed in `server/app.js`.
 Reproduced on 2026-11-28:
 
 - Document endpoints return 500 on a database without the `documents` table (run `npm run migrate`).
-- Deleting a role that is in use succeeds, `administrator` included: `users.role_id` becomes null
-  and nobody keeps admin access (recover with `npm run admin:create`).
-- `DELETE /api/rabc/roles/permissions` returns 500: `/roles/:id` is registered first and captures
-  it. Move the `/roles/permissions` routes above `/roles/:id`.
-- Saving the site edit form fails (400) for a station with no network group or UPT: the form sends
-  `''` as the name, which the server refuses.
+- Local database: station coordinates are `float`, so about six digits survive (128.1943 reads as
+  128.194). Databases built by the `ddbbab3` startup command use `DECIMAL(10,7)` and answer strings.
 - The downloadable CSV template cannot be imported as is: its sample row has quoted commas, and the
   column count is checked before the `is_sample` skip.
 - `/api/qc/site/detail/:code` returns 500 when upstream answers 404 (no site detail; 12 stations).
@@ -494,8 +499,9 @@ Reproduced on 2026-11-28:
 
 Found by reading the code:
 
-- `getAllStasiunWithSensor` picks the seismometer from `SHZ`/`BHZ` only, so `HHZ`-only stations show none.
-- `requirePermissions` returns 500, not 403, if the user's role no longer exists.
+- The seismometer is taken from active `SHZ`/`BHZ` rows only, so `HHZ`-only stations show none. The
+  Dashboard Accelerometer column shows the installed flag. All sensor data problems are listed in
+  `docs/next-fixes.md` (D1-D8).
 - `FieldGuidelines` says unknown names make CSV import fail, while the server auto-creates them.
 - The shelter edit form (currently unreachable) offers only `installed`/`not_installed` for
   `digitizer_komunikasi`. Fix before exposing it.
@@ -506,12 +512,13 @@ Found by reading the code:
 
 ## Security gaps (open; fix rather than copy)
 
-Findings, severities, performance measurements and fix order are in
-**`docs/security-performance-review.md`** (IDs S1-S13, P1-P10, C1-C10).
+**The ordered list of open work is `docs/next-fixes.md`.** Findings and measurements are in
+`docs/security-performance-review.md` (IDs S1-S15, P1-P10, C1-C11).
 
-Fixed on 2026-11-28, do not regress: S1 anonymous registration and open role management, S2 SQL
-injection in station update, S3 path traversal in photo delete, S4 forged upstream requests, S5
-executable uploads.
+Fixed, do not regress: S1 anonymous registration and open role management, S2 SQL injection in
+station update, S3 path traversal in photo delete, S4 forged upstream requests, S5 executable
+uploads, S6 missing permission checks, S7 session revocation and login limit, S12 security headers,
+S15 deletable administrator role.
 
 **Leaked credential:** `history_app/Cek_Stat_Metadata.ipynb` and
 `privat_dashboard/Cek_Stat_Metadata.ipynb` commit a BMKG FDSN username and password. Do not copy
@@ -519,9 +526,7 @@ it. It needs rotating, since removing the lines leaves it in git history.
 
 Open:
 
-- S6: CSV import, photo and document routes have no `requirePermissions` (any `staff` user can use them).
-- S7: tokens survive logout and account removal outside the admin routes; no login rate limit;
-  minimum password length 4; `JWT_SECRET` fallback; cookie `secure: false`.
+- S7 (rest): minimum password length 4; `JWT_SECRET` fallback; cookie `secure: false`.
 - S8: besides the credential above, an upstream token is committed in `client/.env.example`,
   `server/.env.example` (`API_KEY`) and `docker-compose.yml`, and remains in git history. The server
   code no longer contains it. `SIGNAL_UPSTREAM_*` currently repeat `API_BASE_URL` and `API_KEY`.
@@ -529,8 +534,8 @@ Open:
   them the server starts with a warning, and the dashboard map or `/api/signal` fails.
 - S9: `history_app` is unauthenticated and Docker publishes its port.
 - S10: vulnerable dependencies in `client/` (`npm audit`; `server/` was clean on 2026-11-29).
-- S11, S12: anonymous cache control and heavy endpoints; station IPs, database error text and
-  missing security headers.
+- S11, S12: anonymous cache control and heavy endpoints; station IPs and database error text.
+- S14: the client container runs the development server.
 - S13: CSV formula injection in client exports.
 
 ## Dead code

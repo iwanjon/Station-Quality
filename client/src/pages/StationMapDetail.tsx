@@ -114,6 +114,29 @@ interface Stasiun {
   updated_at: string;
 }
 
+/** What each edit popup offers. The "site" one covers everything under Station Information. */
+const EDIT_SECTIONS: Record<string, { title: string; fields: string[] }> = {
+  site: {
+    title: "Edit Station Information",
+    fields: [
+      "net", "lokasi", "provinsi", "lintang", "bujur", "elevasi", "tahun_instalasi",
+      "jaringan", "upt_penanggung_jawab", "status", "prioritas", "keterangan",
+    ],
+  },
+  // No button opens these two yet.
+  location: {
+    title: "Edit Location Information",
+    fields: ["lokasi", "provinsi", "keterangan", "access_shelter"],
+  },
+  shelter: {
+    title: "Edit Shelter Information",
+    fields: [
+      "tipe_shelter", "accelerometer", "digitizer_komunikasi", "lokasi_shelter",
+      "penjaga_shelter", "assets_shelter", "kondisi_shelter",
+    ],
+  },
+};
+
 const StationMapDetail = () => {
   const { stationCode } = useParams<{ stationCode: string }>();
   const navigate = useNavigate();
@@ -1380,24 +1403,8 @@ const StationMapDetail = () => {
           stationCode={station.kode_stasiun}
           stationData={station as unknown as StationData}
           onSuccess={handleEditSuccess}
-          fieldsToEdit={
-            editingSection === 'site'
-              ? ['lintang', 'bujur', 'elevasi', 'tahun_instalasi', 'jaringan', 'upt_penanggung_jawab', 'status']
-              : editingSection === 'location'
-              ? ['lokasi', 'provinsi', 'keterangan', 'access_shelter']
-              : editingSection === 'shelter'
-              ? ['tipe_shelter', 'accelerometer', 'digitizer_komunikasi', 'lokasi_shelter', 'penjaga_shelter', 'assets_shelter', 'kondisi_shelter']
-              : []
-          }
-          title={
-            editingSection === 'site'
-              ? 'Edit Site Information'
-              : editingSection === 'location'
-              ? 'Edit Location Information'
-              : editingSection === 'shelter'
-              ? 'Edit Shelter Information'
-              : 'Edit Information'
-          }
+          fieldsToEdit={EDIT_SECTIONS[editingSection]?.fields ?? []}
+          title={EDIT_SECTIONS[editingSection]?.title ?? "Edit Information"}
         />
       )}
 

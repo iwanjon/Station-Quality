@@ -38,18 +38,47 @@ npm run admin:create -- <username> <email>   # set ADMIN_PASSWORD first
 
 ## An existing database (built by the old SQL files)
 
-1. **Back it up**, for example:
+Run everything in `server/`. **The commands act on `MYSQL_NAME` from `.env`**, and with
+`DB_MIGRATE=true` there, `npm run migrate` changes that database at once. Check the
+`Database "..."` line that each command prints.
 
-   ```bash
-   mysqldump -u root -p --single-transaction your_database > backup.sql
+1. **Back it up**, outside the project folder (a dump contains password hashes). In Windows
+   PowerShell do not use `>`: it writes a file that MySQL cannot read.
+
+   ```powershell
+   $bin = 'C:\Program Files\MySQL\MySQL Server 8.0\bin'
+   New-Item -ItemType Directory -Force C:\backup
+   & "$bin\mysqldump.exe" -u root -p --single-transaction --result-file=C:/backup/your_database.sql your_database
    ```
 
-2. Apply the migrations and verify:
+2. **Optional: try it on a copy first.**
 
-   ```bash
+   ```powershell
+   & "$bin\mysql.exe" -u root -p -e "CREATE DATABASE db_trial"
+   & "$bin\mysql.exe" -u root -p db_trial -e "source C:/backup/your_database.sql"
+   $env:MYSQL_NAME = 'db_trial'      # overrides .env in this terminal only
    npm run migrate
    npm run db:check
+   Remove-Item Env:MYSQL_NAME        # back to the database in .env
    ```
+
+3. **Look before changing.** `db:check` only reads. On a database that has not been migrated it
+   reports `table "documents" does not exist`; anything else it reports needs attention first.
+
+   ```powershell
+   npm run db:check
+   ```
+
+4. **Apply and verify.** `db:check` must answer `The models match the database.`
+
+   ```powershell
+   npm run migrate
+   npm run db:check
+   npm run migrate:status
+   ```
+
+`npm run seed` is not needed: the data is already there. `npm run migrate:status` creates the empty
+`SequelizeMeta` table if it does not exist yet.
 
 What happens:
 
@@ -58,6 +87,7 @@ What happens:
 | `001-baseline` | changes nothing; checks that the expected tables and columns exist, and stops if not |
 | `002-documents` | creates the `documents` table if it is missing |
 | `003-query-indexes` | adds two indexes, on `latency_history.recorded_at` and `availability.tanggal` |
+| `004-document-permissions` | adds the three `station_document:*` permissions |
 
 Migration progress is stored in the `SequelizeMeta` table. The old `migrations` and `seeders`
 tables are no longer used and are left in place.
@@ -69,11 +99,29 @@ Differences between a new database and an old one, both harmless for this applic
   (`stasiun_history_ibfk_1`) that conflicts with the first. New databases do not get it.
 - The old file `011` (coordinates as `DECIMAL`) was never part of this migration set.
 
+## Keep databases in sync
+
+Migration files are the history of the schema: commit them to git. Each database remembers which
+ones it has in `SequelizeMeta`, so the same two commands bring any database up to date.
+
+| When | Run |
+|---|---|
+| After `git pull`, or on another machine or server | `npm install`, `npm run migrate`, `npm run db:check` |
+| To see what a database is missing | `npm run migrate:status` |
+| To take back the latest migration | `npm run migrate:undo` (removes what it added, including data in it) |
+
+Change the schema only through a new migration. A column added by hand shows up in `db:check` as
+`... is in the database but not in the model`.
+
+If the baseline stops with `incomplete older schema`, the database predates old SQL file 010. Add
+the listed tables or columns with the old files, which are in git history
+(`git show master:server/migrations/<file>.sql`), then run `npm run migrate` again.
+
 ## Change the schema
 
 Example: add an `owner` column to stations.
 
-1. **Write a migration** with the next number, `migrations/004-station-owner.js`:
+1. **Write a migration** with the next number, `migrations/005-station-owner.js`:
 
    ```js
    import { DataTypes as T } from 'sequelize';
