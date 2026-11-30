@@ -1,17 +1,16 @@
-import { Router } from "express";
-import { 
-    getAllStasiun,
-    getRecentUpdates,
-    getAllStasiunWithSensor,
-    getAllActiveStasiun
+import { Router } from 'express';
+import {
+  getAllStasiun,
+  getAllStasiunWithSensor,
+  getAllActiveStasiun,
+  getRecentUpdates,
 } from '../controllers/stasiun.controller.js';
 
 const router = Router();
 
-// GET /api/stasiun - Get all stasiun
 router.get('/', getAllStasiun);
 router.get('/sensor', getAllStasiunWithSensor);
-router.get('/recent-updates', getRecentUpdates);
 router.get('/active', getAllActiveStasiun);
+router.get('/recent-updates', getRecentUpdates);
 
 export default router;

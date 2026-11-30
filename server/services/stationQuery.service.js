@@ -1,0 +1,99 @@
+// Station reads shared by several endpoints.
+import { Op, col, json } from 'sequelize';
+import { Stasiun, StasiunHistory, Provinsi, Upt, Jaringan } from '../models/index.js';
+import { describeSensor, sensorLabel } from '../utils/sensorLabel.js';
+
+const REFERENCE_INCLUDES = [
+  { model: Jaringan, as: 'jaringanRef', attributes: [] },
+  { model: Upt, as: 'uptRef', attributes: [] },
+  { model: Provinsi, as: 'provinsiRef', attributes: [] },
+];
+
+/**
+ * Station columns with their reference names, in response order.
+ * @param {object}  [options]
+ * @param {boolean} [options.withIds]             include the foreign key ids
+ * @param {string}  [options.accelerometerAlias]  output name of `accelerometer`
+ */
+const stationAttributes = ({ withIds = true, accelerometerAlias = 'accelerometer' } = {}) => {
+  const idColumn = (name) => (withIds ? [name] : []);
+  return [
+    'stasiun_id', 'net', 'kode_stasiun', 'lintang', 'bujur', 'elevasi', 'lokasi',
+    [col('provinsiRef.nama_provinsi'), 'provinsi'], ...idColumn('provinsi_id'),
+    [col('uptRef.nama_upt'), 'upt_penanggung_jawab'], ...idColumn('upt_id'),
+    'status', 'tahun_instalasi',
+    [col('jaringanRef.nama_jaringan'), 'jaringan'], ...idColumn('jaringan_id'),
+    'prioritas', 'keterangan', ['accelerometer', accelerometerAlias], 'digitizer_komunikasi',
+    'tipe_shelter', 'lokasi_shelter', 'penjaga_shelter', 'kondisi_shelter', 'assets_shelter',
+    'access_shelter', 'photo_shelter', 'penggantian_terakhir_alat', 'updated_at',
+  ];
+};
+
+/** Stations as plain objects. `columns` takes the options of `stationAttributes`. */
+export const findStations = ({ where, columns } = {}) =>
+  Stasiun.findAll({ attributes: stationAttributes(columns), include: REFERENCE_INCLUDES, where, raw: true });
+
+export const findActiveStations = () => findStations({ where: { status: 'aktif' } });
+
+/** One station or undefined. */
+export const findStationByCode = async (code, columns) =>
+  (await findStations({ where: { kode_stasiun: code }, columns }))[0];
+
+/** Station id -> sensor name of the newest still-open history row for the given channels. */
+const latestSensors = async (channels) => {
+  const rows = await StasiunHistory.findAll({
+    attributes: ['stasiun_id', 'sensor_name'],
+    where: { channel: { [Op.in]: channels }, end_date: null },
+    order: [['start_date', 'DESC'], ['history_id', 'DESC']],
+    raw: true,
+  });
+  const newest = new Map();
+  for (const row of rows) {
+    if (!newest.has(row.stasiun_id)) newest.set(row.stasiun_id, row.sensor_name);
+  }
+  return newest;
+};
+
+// How much a row tells about its sensor.
+const detail = ({ name, model }) => (model ? 2 : 0) + (name ? 1 : 0);
+
+/**
+ * Station id -> "Name - Model" of the seismometer on an active SHZ or BHZ channel. Of several active
+ * rows, the one that tells most is used, and the newest among equals.
+ */
+const activeSeismometers = async () => {
+  const rows = await StasiunHistory.findAll({
+    attributes: [
+      'stasiun_id',
+      'sensor_name',
+      [json('paz.name'), 'response_name'], // that one value, not the whole response
+    ],
+    where: { channel: { [Op.in]: ['shz', 'bhz'] }, end_date: null },
+    order: [['start_date', 'DESC'], ['history_id', 'DESC']],
+    raw: true,
+  });
+  const best = new Map();
+  for (const row of rows) {
+    const sensor = describeSensor(row);
+    const current = best.get(row.stasiun_id);
+    if (!current || detail(sensor) > detail(current)) best.set(row.stasiun_id, sensor);
+  }
+  return new Map([...best].map(([stationId, sensor]) => [stationId, sensorLabel(sensor)]));
+};
+
+/**
+ * Stations with the sensors found in their history, using three queries in total.
+ * The installed flag is renamed to `status_accelerometer`.
+ */
+export const findStationsWithSensors = async () => {
+  const [stations, accelerometers, seismometers] = await Promise.all([
+    findStations({ columns: { accelerometerAlias: 'status_accelerometer' } }),
+    latestSensors(['hnz']),
+    activeSeismometers(),
+  ]);
+  return stations.map((station) => ({
+    ...station,
+    accelerometer: accelerometers.get(station.stasiun_id) ?? null,
+    seismometer: seismometers.get(station.stasiun_id) ?? null,
+  }));
+};

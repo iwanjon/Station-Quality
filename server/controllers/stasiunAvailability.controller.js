@@ -1,512 +1,128 @@
-import axios from 'axios';
-import pool from '../config/database.js';
+// Availability from the upstream API, limited to stations known in the database.
+import { Op } from 'sequelize';
+import { Stasiun } from '../models/index.js';
 import getRedisClient from '../config/redisClient.js';
+import { apiGetJson, toPath } from '../services/externalApi.js';
+import {
+  resolveDateRange,
+  lastSevenDays,
+  monthToDate,
+  averageAvailability,
+} from '../services/availability.service.js';
+import { readCache, writeCache } from '../utils/cacheHelper.js';
+import { sendFailure } from '../utils/response.js';
+import logger from '../utils/logger.js';
 
-const API_BASE_URL = process.env.API_BASE_URL;
-const API_KEY = process.env.API_KEY;  
+const CACHE_TTL = 30 * 60;
+// Like SQL `!=`, this leaves out stations without a status.
+const NOT_DISMANTLED = { [Op.ne]: 'dismantled' };
 
-// Fetch availability data dari API, filter berdasarkan kode stasiun yang ada di database
+/** Answers from the cache when possible. Returns true if a response was sent. */
+const sendCached = async (res, cacheKey) => {
+  const hit = await readCache(getRedisClient(), cacheKey);
+  if (!hit) return false;
+  res.json({ success: true, message: 'Data retrieved from cache', cached: true, cache_key: cacheKey, ...hit.value });
+  return true;
+};
+
+/** Caches `body` and sends it as a freshly built response. */
+const sendFresh = async (res, cacheKey, message, body) => {
+  await writeCache(getRedisClient(), cacheKey, CACHE_TTL, body);
+  res.json({ success: true, message, cached: false, cache_key: cacheKey, ...body });
+};
+
+/** All non-dismantled stations, by default for the last week. */
 export const getAllStationAvailability = async (req, res) => {
   try {
-    console.log('🚀 Starting station availability integration...');
-    console.log(req.user)
+    const range = resolveDateRange(req.query, lastSevenDays);
+    if (range.error) return sendFailure(res, 400, range.error);
 
-    // Get date parameters dari request query atau set default 7 hari terakhir
-    let start_date, end_date;
-    
-    if (req.query.start_date && req.query.end_date) {
-      start_date = req.query.start_date;
-      end_date = req.query.end_date;
+    const cacheKey = `availability:${range.start_date}:${range.end_date}`;
+    if (await sendCached(res, cacheKey)) return;
 
-      // Validasi format tanggal (YYYY-MM-DD)
-      const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
-      if (!dateRegex.test(start_date) || !dateRegex.test(end_date)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid date format. Use YYYY-MM-DD format for start_date and end_date'
-        });
-      }
+    const { data: upstream } = await apiGetJson('/qc/data/availability/', { params: range, timeout: 90000 });
+    const upstreamData = upstream.data;
+    const upstreamCodes = Object.keys(upstreamData);
 
-      // Validasi apakah start_date <= end_date
-      if (new Date(start_date) > new Date(end_date)) {
-        return res.status(400).json({
-          success: false,
-          message: 'start_date must be less than or equal to end_date'
-        });
-      }
-
-      // Debug log untuk tracking tanggal yang dikirim
-      console.log('Date debug (all stations):', {
-        received: { start_date, end_date },
-        timezoneOffset: new Date().getTimezoneOffset()
-      });
-    } else {
-      // Set default tanggal: 7 hari terakhir
-      const endDate = new Date();
-      const startDate = new Date();
-      startDate.setDate(endDate.getDate() - 7);
-
-      start_date = startDate.toISOString().split('T')[0];
-      end_date = endDate.toISOString().split('T')[0];
-    }
-
-    // Generate cache key berdasarkan date range
-    const cacheKey = `availability:${start_date}:${end_date}`;
-
-    // Check Redis cache terlebih dahulu (jika Redis tersedia)
-    const redisClient = getRedisClient();
-    if (redisClient) {
-      try {
-        const cachedData = await redisClient.get(cacheKey);
-        if (cachedData) {
-          console.log('✅ Data retrieved from cache');
-          const parsedData = JSON.parse(cachedData);
-          return res.json({
-            success: true,
-            message: 'Data retrieved from cache',
-            cached: true,
-            cache_key: cacheKey,
-            ...parsedData
-          });
-        }
-      } catch (cacheError) {
-        console.warn('⚠️ Redis cache error:', cacheError.message);
-        // Continue without cache - aplikasi tetap berjalan
-      }
-    } else {
-      console.log('ℹ️ Redis not available, skipping cache check');
-    }
-
-    // 1. Fetch data availability dari API
-    console.log('🌐 Fetching data from API...');
-    const apiUrl = `${API_BASE_URL}/qc/data/availability/`;
-    
-    const response = await axios.get(apiUrl, {
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-        Accept: "application/json"
-      },
-      params: {
-        start_date,
-        end_date
-      },
-      timeout: 90000
+    const stationRows = await Stasiun.findAll({
+      attributes: ['kode_stasiun'],
+      where: { status: NOT_DISMANTLED },
+      raw: true,
     });
-
-    console.log(start_date)
-    console.log(end_date)
-    console.log("end_date")
-
-    const apiResponse = response.data;
-    const availabilityData = apiResponse.data;
-    const apiMeta = apiResponse.meta;
-    
-    const apiStationCodes = Object.keys(availabilityData);
-    console.log(`✅ API returned ${apiStationCodes.length} stations`);
-
-    // add authorization by sta code using it to filter db query:
-    // 1. Define your dynamic list of station codes
-    // const stationCodesList = ['AAFM', 'AAI', 'AAII', 'ABJI', 'ABSM', 'ACBM', 'ACJM', 'ALKI', 'ALTI', 'AMPM']; 
-    // console.log(req.user.kode_stasiun);
-    // const stationCodesList = req.user.kode_stasiun; 
-
-    // 2. Add an early check (Optional but recommended)
-    // SQL will throw an error if you pass an empty array to an IN clause: "IN ()"
-    // if (stationCodesList.length === 0) {
-    //   return []; // Or handle the empty state however your app requires
-    // }
-
-    // 3. Execute the updated query
-    const [stationRows] = await pool.query(
-      'SELECT DISTINCT kode_stasiun FROM stasiun WHERE status != "dismantled"'
-    );
-
-    // // 2. Fetch kode stasiun dari database MySQL (hanya yang aktif dan nonaktif)
-    // const [stationRows] = await pool.query('SELECT DISTINCT kode_stasiun FROM stasiun WHERE status != "dismantled"');
-    
     if (stationRows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Tidak ada stasiun ditemukan di database'
-      });
+      return sendFailure(res, 404, 'Tidak ada stasiun ditemukan di database');
     }
 
-    const dbStationCodes = stationRows.map(row => row.kode_stasiun);
-    console.log(`✅ Database has ${dbStationCodes.length} stations`);
+    const knownCodes = new Set(stationRows.map((row) => row.kode_stasiun));
+    const matched = upstreamCodes.filter((code) => knownCodes.has(code));
+    const upstreamSet = new Set(upstreamCodes);
+    const missing = [...knownCodes].filter((code) => !upstreamSet.has(code));
 
-    // 3. Process dan filter data dengan optimasi
-    const filteredData = {};
-    let matchedCount = 0;
-    let removedCount = 0;
-    let missingInApiCount = 0;
-    let totalRecords = 0;
-
-    // Konversi dbStationCodes ke Set untuk O(1) lookup performance
-    const dbStationSet = new Set(dbStationCodes);
-    const apiStationSet = new Set(apiStationCodes);
-
-    // Helper function untuk menghitung rata-rata availability dari channel yang berakhiran N, E, Z
-    const calculateAverageAvailability = (recordData) => {
-      // Cari semua channel yang berakhiran N, E, atau Z (SHN, SHE, SHZ, HHN, HHE, HHZ, dll)
-      const channelKeys = Object.keys(recordData).filter(key =>
-        key.endsWith('N') || key.endsWith('E') || key.endsWith('Z')
-      );
-
-      if (channelKeys.length === 0) {
-        return {
-          timestamp: recordData.timestamp,
-          availability: null
-        };
-      }
-
-      // Ambil nilai dari channel yang ditemukan
-      const channelValues = channelKeys.map(key => parseFloat(recordData[key]) || 0);
-
-      // Hitung rata-rata
-      const average = channelValues.reduce((sum, val) => sum + val, 0) / channelValues.length;
-
-      return {
-        timestamp: recordData.timestamp,
-        availability: Math.round(average * 100) / 100,
-        channels: channelKeys // Optional: untuk debugging
-      };
-    };
-
-    // Process API data yang ada di database
-    apiStationCodes.forEach(apiStationCode => {
-      if (dbStationSet.has(apiStationCode)) {
-        const stationData = availabilityData[apiStationCode];
-        const processedData = stationData.map(calculateAverageAvailability);
-        
-        filteredData[apiStationCode] = processedData;
-        totalRecords += processedData.length;
-        matchedCount++;
-      } else {
-        removedCount++;
-      }
-    });
-
-    // Tambahkan stasiun database yang tidak ada di API
-    dbStationCodes.forEach(dbStationCode => {
-      if (!apiStationSet.has(dbStationCode)) {
-        filteredData[dbStationCode] = [{
-          timestamp: start_date,
-          availability: null
-        }];
-        missingInApiCount++;
-        totalRecords += 1;
-      }
-    });
-
-    console.log(`✅ Processed ${matchedCount + missingInApiCount} stations (${matchedCount} with data, ${missingInApiCount} missing, ${removedCount} removed)`);
-
-    // 4. Prepare response
-    const filteredResponse = {
-      meta: {
-        stationCount: matchedCount + missingInApiCount,
-        totalRecords: totalRecords,
-        originalStationCount: apiMeta.stationCount,
-        originalTotalRecords: apiMeta.totalRecords,
-        matchedStations: matchedCount,
-        missingInApiStations: missingInApiCount,
-        removedStations: removedCount,
-        dateRange: {
-          start_date,
-          end_date
-        }
-      },
-      data: filteredData
-    };
-
-    // 5. Cache data ke Redis dengan expiry 30 menit (jika Redis tersedia)
-    const redisClientForCache = getRedisClient();
-    if (redisClientForCache) {
-      try {
-        const cacheData = JSON.stringify(filteredResponse);
-        await redisClientForCache.setEx(cacheKey, 1800, cacheData);
-        console.log(`💾 Data cached for 30 minutes`);
-      } catch (cacheError) {
-        console.warn('⚠️ Caching failed:', cacheError.message);
-        // Continue without caching - aplikasi tetap berjalan
-      }
-    } else {
-      console.log('ℹ️ Redis not available, skipping cache storage');
+    // Stations without upstream data get one record with a null value.
+    const data = {};
+    for (const code of matched) {
+      data[code] = upstreamData[code].map((record) => averageAvailability(record, { includeChannels: true }));
+    }
+    for (const code of missing) {
+      data[code] = [{ timestamp: range.start_date, availability: null }];
     }
 
-    console.log(`✅ Integration completed successfully`);
+    const stationCount = matched.length + missing.length;
+    const meta = {
+      stationCount,
+      totalRecords: Object.values(data).reduce((sum, records) => sum + records.length, 0),
+      originalStationCount: upstream.meta.stationCount,
+      originalTotalRecords: upstream.meta.totalRecords,
+      matchedStations: matched.length,
+      missingInApiStations: missing.length,
+      removedStations: upstreamCodes.length - matched.length,
+      dateRange: range,
+    };
+    const message = `Successfully integrated availability data. Total: ${stationCount} stations `
+      + `(${matched.length} with data, ${missing.length} with null availability).`;
 
-    // Debug response yang akan dikirim ke frontend
-    console.log('Backend Response Debug (All Stations):', {
-      endpoint: '/api/availability',
-      requestParams: { start_date, end_date },
-      responseData: {
-        success: true,
-        message: `Successfully integrated availability data. Total: ${matchedCount + missingInApiCount} stations (${matchedCount} with data, ${missingInApiCount} with null availability).`,
-        cached: false,
-        cache_key: cacheKey,
-        meta: filteredResponse.meta,
-        dataKeys: Object.keys(filteredResponse.data),
-        sampleData: Object.values(filteredResponse.data).slice(0, 2).map(station => ({
-          code: station.code,
-          recordsCount: station.data?.length || 0,
-          firstRecord: station.data?.[0]
-        }))
-      }
-    });
-
-    res.json({
-      success: true,
-      message: `Successfully integrated availability data. Total: ${matchedCount + missingInApiCount} stations (${matchedCount} with data, ${missingInApiCount} with null availability).`,
-      cached: false,
-      cache_key: cacheKey,
-      ...filteredResponse
-    });
-
+    await sendFresh(res, cacheKey, message, { meta, data });
   } catch (error) {
-    console.error('❌ Error:', error.message);
-    
-    res.status(500).json({
-      success: false,
-      message: 'Terjadi kesalahan dalam integrasi data',
-      error: error.message
-    });
+    logger.error('Availability integration failed', { error: error.message });
+    sendFailure(res, 500, 'Terjadi kesalahan dalam integrasi data', { error: error.message });
   }
 };
 
-// Fetch availability data untuk satu stasiun berdasarkan kode stasiun
+/** One station, by default from the start of the current month. */
 export const getStationAvailabilityByCode = async (req, res) => {
   try {
-    console.log('🚀 Starting single station availability integration...');
-
-    console.log(req.user)
-
-    // Get station code dari URL parameter
     const { stationCode } = req.params;
-    if (!stationCode) {
-      return res.status(400).json({
-        success: false,
-        message: 'Station code is required'
-      });
-    }
+    if (!stationCode) return sendFailure(res, 400, 'Station code is required');
 
-    // Get date parameters dari request query atau set default dari awal bulan hingga hari ini
-    let start_date, end_date;
+    const range = resolveDateRange(req.query, monthToDate);
+    if (range.error) return sendFailure(res, 400, range.error);
 
-    if (req.query.start_date && req.query.end_date) {
-      start_date = req.query.start_date;
-      end_date = req.query.end_date;
+    const cacheKey = `availability:${stationCode}:${range.start_date}:${range.end_date}`;
+    if (await sendCached(res, cacheKey)) return;
 
-      // Validasi format tanggal (YYYY-MM-DD)
-      const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
-      if (!dateRegex.test(start_date) || !dateRegex.test(end_date)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid date format. Use YYYY-MM-DD format for start_date and end_date'
-        });
-      }
-
-      // Validasi apakah start_date <= end_date
-      if (new Date(start_date) > new Date(end_date)) {
-        return res.status(400).json({
-          success: false,
-          message: 'start_date must be less than or equal to end_date'
-        });
-      }
-
-      // Debug log untuk tracking tanggal yang dikirim
-      console.log('Date debug (single station):', {
-        received: { start_date, end_date },
-        timezoneOffset: new Date().getTimezoneOffset()
-      });
-    } else {
-      // Set default tanggal: dari awal bulan hingga hari ini
-      const today = new Date();
-      const startDate = new Date(today.getFullYear(), today.getMonth(), 1); // Awal bulan
-      
-      start_date = startDate.toISOString().split('T')[0];
-      end_date = today.toISOString().split('T')[0]; // Hari ini
-      console.log(start_date. end_date)
-    }
-
-    // Generate cache key berdasarkan station code dan date range
-    const cacheKey = `availability:${stationCode}:${start_date}:${end_date}`;
-
-    // Check Redis cache terlebih dahulu (jika Redis tersedia)
-    const redisClient = getRedisClient();
-    if (redisClient) {
-      try {
-        const cachedData = await redisClient.get(cacheKey);
-        if (cachedData) {
-          console.log('✅ Data retrieved from cache');
-          const parsedData = JSON.parse(cachedData);
-          return res.json({
-            success: true,
-            message: 'Data retrieved from cache',
-            cached: true,
-            cache_key: cacheKey,
-            ...parsedData
-          });
-        }
-      } catch (cacheError) {
-        console.warn('⚠️ Redis cache error:', cacheError.message);
-        // Continue without cache - aplikasi tetap berjalan
-      }
-    } else {
-      console.log('ℹ️ Redis not available, skipping cache check');
-    }
-
-    // 1. Check apakah stasiun ada di database (hanya yang aktif dan nonaktif)
-    const [stationRows] = await pool.query('SELECT kode_stasiun FROM stasiun WHERE kode_stasiun = ? AND status != "dismantled"', [stationCode]);
-
-    if (stationRows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: `Station ${stationCode} not found in database`
-      });
-    }
-
-    console.log(`✅ Station ${stationCode} found in database`);
-
-    // 2. Fetch data availability dari API untuk stasiun spesifik
-    console.log(`🌐 Fetching data from API for station ${stationCode}...`);
-    const apiUrl = `${API_BASE_URL}/qc/data/availability/${stationCode}`;
-
-    const response = await axios.get(apiUrl, {
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-        Accept: "application/json"
-      },
-      params: {
-        start_date,
-        end_date
-      },
-      timeout: 30000
+    const station = await Stasiun.findOne({
+      attributes: ['kode_stasiun'],
+      where: { kode_stasiun: stationCode, status: NOT_DISMANTLED },
+      raw: true,
     });
-
-    const apiResponse = response.data;
-    const availabilityData = apiResponse.data;
-    const apiMeta = apiResponse.meta;
-
-    console.log(`✅ API returned data for station ${stationCode}`);
-
-    // 3. Process data untuk stasiun ini
-    let processedData = [];
-    let totalRecords = 0;
-
-    // Helper function untuk menghitung rata-rata availability dari channel yang berakhiran N, E, Z
-    const calculateAverageAvailability = (recordData) => {
-      // Cari semua channel yang berakhiran N, E, atau Z (SHN, SHE, SHZ, HHN, HHE, HHZ, dll)
-      const channelKeys = Object.keys(recordData).filter(key =>
-        key.endsWith('N') || key.endsWith('E') || key.endsWith('Z')
-      );
-
-      if (channelKeys.length === 0) {
-        return {
-          timestamp: recordData.timestamp,
-          availability: null
-        };
-      }
-
-      // Ambil nilai dari channel yang ditemukan
-      const channelValues = channelKeys.map(key => parseFloat(recordData[key]) || 0);
-
-      // Hitung rata-rata
-      const average = channelValues.reduce((sum, val) => sum + val, 0) / channelValues.length;
-
-      return {
-        timestamp: recordData.timestamp,
-        availability: Math.round(average * 100) / 100
-      };
-    };
-
-    // Process data jika ada
-    if (availabilityData && availabilityData.length > 0) {
-      processedData = availabilityData.map(calculateAverageAvailability);
-      totalRecords = processedData.length;
-      console.log(`✅ Processed ${totalRecords} records for station ${stationCode}`);
-    } else {
-      // Jika tidak ada data dari API, buat entry null
-      processedData = [{
-        timestamp: start_date,
-        availability: null
-      }];
-      totalRecords = 1;
-      console.log(`⚠️ No data available for station ${stationCode}, created null entry`);
+    if (!station) {
+      return sendFailure(res, 404, `Station ${stationCode} not found in database`);
     }
 
-    // 4. Prepare response
-    const stationResponse = {
-      meta: {
-        stationCode: stationCode,
-        totalRecords: totalRecords,
-        dateRange: {
-          start_date,
-          end_date
-        }
-      },
-      data: {
-        [stationCode]: processedData
-      }
-    };
+    const { data: upstream } = await apiGetJson(`/qc/data/availability/${toPath(stationCode)}`, { params: range, timeout: 30000 });
+    const records = upstream.data?.length > 0
+      ? upstream.data.map((record) => averageAvailability(record))
+      : [{ timestamp: range.start_date, availability: null }];
 
-    // 5. Cache data ke Redis dengan expiry 30 menit (jika Redis tersedia)
-    const redisClientForCache = getRedisClient();
-    if (redisClientForCache) {
-      try {
-        const cacheData = JSON.stringify(stationResponse);
-        await redisClientForCache.setEx(cacheKey, 1800, cacheData);
-        console.log(`💾 Data cached for 30 minutes`);
-      } catch (cacheError) {
-        console.warn('⚠️ Caching failed:', cacheError.message);
-        // Continue without caching - aplikasi tetap berjalan
-      }
-    } else {
-      console.log('ℹ️ Redis not available, skipping cache storage');
-    }
-
-    console.log(`✅ Single station integration completed successfully`);
-
-    // Debug response yang akan dikirim ke frontend
-    console.log('Backend Response Debug (Single Station):', {
-      endpoint: `/api/availability/${stationCode}`,
-      requestParams: { start_date, end_date },
-      responseData: {
-        success: true,
-        message: `Successfully retrieved availability data for station ${stationCode}`,
-        cached: false,
-        cache_key: cacheKey,
-        meta: stationResponse.meta,
-        dataKeys: Object.keys(stationResponse.data),
-        sampleData: stationResponse.data[stationCode]?.slice(0, 3) // Show first 3 records
-      }
+    await sendFresh(res, cacheKey, `Successfully retrieved availability data for station ${stationCode}`, {
+      meta: { stationCode, totalRecords: records.length, dateRange: range },
+      data: { [stationCode]: records },
     });
-
-    res.json({
-      success: true,
-      message: `Successfully retrieved availability data for station ${stationCode}`,
-      cached: false,
-      cache_key: cacheKey,
-      ...stationResponse
-    });
-
   } catch (error) {
-    console.error('❌ Error:', error.message);
-
-    // Handle specific API errors
-    if (error.response) {
-      if (error.response.status === 404) {
-        return res.status(404).json({
-          success: false,
-          message: `Station data not found in external API`,
-          error: error.message
-        });
-      }
+    logger.error('Station availability request failed', { error: error.message });
+    if (error.response?.status === 404) {
+      return sendFailure(res, 404, 'Station data not found in external API', { error: error.message });
     }
-
-    res.status(500).json({
-      success: false,
-      message: 'Terjadi kesalahan dalam mengambil data stasiun',
-      error: error.message
-    });
+    sendFailure(res, 500, 'Terjadi kesalahan dalam mengambil data stasiun', { error: error.message });
   }
 };

@@ -8,314 +8,13 @@ import type { ColumnDef } from "@tanstack/react-table";
 import axiosServer from "../utilities/AxiosServer";
 import AvailabilityChartSection from "../components/station-availability/AvailabilityChartSection";
 import { ChevronLeft, ChevronRight, ChevronDown, Download, Calendar, CalendarDays } from "lucide-react";
-
-const MONTH_NAMES = [
-  "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-  "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-];
-
-// Configuration for availability ranges, colors, and labels per BMKG mentor guidelines:
-// - >= 97%: Sangat Baik (Hijau)
-// - 90 - 97%: Baik (Kuning)
-// - 50 - 89%: Kurang Baik (Oren)
-// - < 50%: Buruk (Merah)
-const AVAILABILITY_CONFIG = {
-  ranges: [
-    {
-      key: "≥ 97% (Sangat Baik)",
-      label: "≥ 97% (Sangat Baik)",
-      min: 97,
-      max: 100,
-      chartColor: "#16a34a",
-      legendColor: "bg-green-600",
-      tableColor: "text-green-600"
-    },
-    {
-      key: "90 - 97% (Baik)",
-      label: "90 - 97% (Baik)",
-      min: 90,
-      max: 96.9999,
-      chartColor: "#eab308",
-      legendColor: "bg-yellow-500",
-      tableColor: "text-yellow-600"
-    },
-    {
-      key: "50 - 89% (Kurang Baik)",
-      label: "50 - 89% (Kurang Baik)",
-      min: 50,
-      max: 89.9999,
-      chartColor: "#f97316",
-      legendColor: "bg-orange-500",
-      tableColor: "text-orange-500"
-    },
-    {
-      key: "< 50% (Buruk)",
-      label: "< 50% (Buruk)",
-      min: 0,
-      max: 49.9999,
-      chartColor: "#ef4444",
-      legendColor: "bg-red-500",
-      tableColor: "text-red-500"
-    }
-  ]
-};
-
-// Helper function to get availability category for a single value
-function getAvailabilityCategoryForValue(value: number | null): string {
-  const fallbackKey = AVAILABILITY_CONFIG.ranges[AVAILABILITY_CONFIG.ranges.length - 1].key;
-  if (value === null || value === undefined || isNaN(value)) {
-    return fallbackKey; // < 50% (Buruk)
-  }
-
-  for (const range of AVAILABILITY_CONFIG.ranges) {
-    if (value >= range.min && value <= range.max) {
-      return range.key;
-    }
-  }
-
-  return fallbackKey; // fallback
-}
-
-// Helper function for full-cell heatmap background and high-contrast typography
-interface HeatmapCellProps {
-  bgClass: string;
-  textClass: string;
-  label: string;
-  tooltipText: string;
-}
-
-function getHeatmapCellProps(
-  value: number | null | undefined,
-  showDecimals: boolean = false
-): HeatmapCellProps {
-  if (value === null || value === undefined || isNaN(value)) {
-    return {
-      bgClass: "bg-gray-100",
-      textClass: "text-gray-400 font-normal",
-      label: "-",
-      tooltipText: "Tidak ada data",
-    };
-  }
-
-  // Display label: format with 2 decimal places if showDecimals is true (monthly columns in monthly view),
-  // otherwise floor the integer to ensure it visually falls within its category boundary (daily & rata-rata columns).
-  const displayLabel = showDecimals
-    ? `${value.toFixed(2)}%`
-    : `${Math.floor(value)}%`;
-
-  if (value >= 97) {
-    return {
-      bgClass: "bg-green-600",
-      textClass: "text-white font-semibold",
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Sangat Baik)`,
-    };
-  } else if (value >= 90) {
-    return {
-      bgClass: "bg-yellow-400",
-      textClass: "text-gray-900 font-bold", // High-contrast dark text on yellow
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Baik)`,
-    };
-  } else if (value >= 50) {
-    return {
-      bgClass: "bg-orange-500",
-      textClass: "text-white font-semibold",
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Kurang Baik)`,
-    };
-  } else {
-    return {
-      bgClass: "bg-red-500",
-      textClass: "text-white font-semibold",
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Buruk)`,
-    };
-  }
-}
-
-// Compute the arithmetic mean of the given values, ignoring null/undefined/NaN entries.
-function computeRowAverage(values: (number | null | undefined)[]): number | null {
-  const valid = values.filter(
-    (value): value is number =>
-      value !== null && value !== undefined && !isNaN(Number(value))
-  );
-  if (valid.length === 0) return null;
-  return valid.reduce((sum, value) => sum + Number(value), 0) / valid.length;
-}
-
-// Return the daily values for a specific year-month (used for the daily Rata-Rata column).
-function getDailyValuesForMonth(
-  dailyData: Record<string, number | null>,
-  year: number,
-  month: number
-): (number | null)[] {
-  const monthStr = String(month + 1).padStart(2, "0");
-  const prefix = `${year}-${monthStr}-`;
-  return Object.entries(dailyData)
-    .filter(([key]) => key.startsWith(prefix))
-    .map(([, value]) => value);
-}
-
-interface StationData {
-  timestamp: string;
-  availability: number | null;
-  note?: string;
-}
-
-interface APIResponse {
-  success: boolean;
-  message: string;
-  cached: boolean;
-  cache_key: string;
-  meta: {
-    stationCount: number;
-    dateRange: {
-      start_date: string;
-      end_date: string;
-    };
-  };
-  data: Record<string, StationData[]>;
-}
-
-interface StationMetadata {
-  kode_stasiun: string;
-  prioritas: string;
-  upt_penanggung_jawab: string;
-  provinsi: string;
-  jaringan: string;
-}
-
-interface Station {
-  id: number;
-  kode: string;
-  prioritas?: string;
-  upt_penanggung_jawab?: string;
-  provinsi?: string;
-  jaringan?: string;
-  monthlyData: Record<string, number | null>;
-  dailyData: Record<string, number | null>;
-  totalDays: number;
-  availableDays: number;
-  missingDays: number;
-}
-
-interface DateRange {
-  startYear: number;
-  startMonth: number;
-  endYear: number;
-  endMonth: number;
-}
-
-interface ChartDataPoint {
-  month: string;
-  counts: Record<string, number>;
-  [key: string]: string | number | Record<string, number>;
-}
-
-interface ApiInfo {
-  cached: boolean;
-  totalStations: number;
-  dateRange: string;
-}
-
-type ViewMode = "monthly" | "daily";
-
-// Function to process API response, calculate monthly averages, and preserve daily records
-function processStationData(
-  apiResponse: APIResponse,
-  selectedRange: DateRange,
-  stationMetaMap: Map<string, StationMetadata>
-): Station[] {
-  const stations: Station[] = [];
-  let id = 1;
-
-  if (!apiResponse || !apiResponse.data) return stations;
-
-  Object.entries(apiResponse.data).forEach(([stationCode, stationData]) => {
-    if (!Array.isArray(stationData)) return;
-
-    const validData = stationData.filter(record => record && record.availability !== null);
-    const totalDays = stationData.length;
-    const availableDays = validData.length;
-    const missingDays = totalDays - availableDays;
-
-    const monthlyData: Record<string, number | null> = {};
-    const dailyData: Record<string, number | null> = {};
-
-    // Build dictionary of daily records: "YYYY-MM-DD" -> percentage
-    stationData.forEach(record => {
-      if (!record || !record.timestamp) return;
-      const dateKey = record.timestamp.split("T")[0];
-      dailyData[dateKey] = record.availability !== null && record.availability !== undefined 
-        ? Math.round(Number(record.availability) * 100) / 100 
-        : null;
-    });
-
-    const currentDate = new Date(selectedRange.startYear, selectedRange.startMonth, 1);
-    const endDate = new Date(selectedRange.endYear, selectedRange.endMonth, 1);
-
-    while (currentDate <= endDate) {
-      const targetYear = currentDate.getFullYear();
-      const targetMonth = currentDate.getMonth();
-      const monthKey = `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}`;
-
-      const monthData = stationData.filter(record => {
-        if (!record || !record.timestamp) return false;
-        // Parse date from "YYYY-MM-DD" safely without timezone issues
-        const parts = record.timestamp.split("T")[0].split("-");
-        if (parts.length >= 2) {
-          const recYear = parseInt(parts[0], 10);
-          const recMonth = parseInt(parts[1], 10) - 1;
-          return recYear === targetYear && recMonth === targetMonth;
-        }
-        return false;
-      });
-
-      const validMonthData = monthData.filter(record => record.availability !== null && record.availability !== undefined);
-      if (validMonthData.length > 0) {
-        const sum = validMonthData.reduce((acc, record) => acc + (Number(record.availability) || 0), 0);
-        monthlyData[monthKey] = Math.round((sum / validMonthData.length) * 100) / 100;
-      } else {
-        monthlyData[monthKey] = null;
-      }
-
-      currentDate.setMonth(currentDate.getMonth() + 1);
-    }
-
-    const meta = stationMetaMap.get(stationCode);
-
-    stations.push({
-      id: id++,
-      kode: stationCode,
-      prioritas: meta?.prioritas || "-",
-      upt_penanggung_jawab: meta?.upt_penanggung_jawab || "-",
-      provinsi: meta?.provinsi || "-",
-      jaringan: meta?.jaringan || "-",
-      monthlyData,
-      dailyData,
-      totalDays,
-      availableDays,
-      missingDays
-    });
-  });
-
-  return stations;
-}
-
-// Compute the row-average availability for a station based on the active view mode.
-function getStationRowAverage(
-  station: Station,
-  viewMode: ViewMode,
-  dailyMonth: { year: number; month: number }
-): number | null {
-  if (viewMode === "monthly") {
-    return computeRowAverage(Object.values(station.monthlyData));
-  }
-  return computeRowAverage(
-    getDailyValuesForMonth(station.dailyData, dailyMonth.year, dailyMonth.month)
-  );
-}
+import { MONTH_NAMES, AVAILABILITY_CONFIG, getAvailabilityCategoryForValue, computeRowAverage } from "../utilities/availability";
+import { type APIResponse, type StationMetadata, type Station, type DateRange, type ChartDataPoint, type ApiInfo, type ViewMode } from "../components/station-availability/types";
+import { getHeatmapCellProps } from "../components/station-availability/heatmap";
+import { getDailyValuesForMonth, processStationData, getStationRowAverage } from "../components/station-availability/stationData";
+import { downloadCsv } from "../utilities/download";
+import { useClickOutside } from "../hooks/useClickOutside";
+import MonthPicker from "../components/MonthPicker";
 
 interface AvailabilityCacheEntry {
   apiResponse: APIResponse;
@@ -330,8 +29,12 @@ let memoryStationMetaMap: Map<string, StationMetadata> | null = null;
 let savedViewMode: ViewMode = "monthly";
 let savedDailyMonth: { year: number; month: number } | null = null;
 
+// Renamed from "stationAvailabilityDate" so that ranges saved by the old text inputs are ignored.
+const DATE_RANGE_KEY = "stationAvailabilityRange";
+
+/** The range chosen earlier in this tab, otherwise last month to this month. */
 function getInitialDateRange(): DateRange {
-  const saved = sessionStorage.getItem("stationAvailabilityDate");
+  const saved = sessionStorage.getItem(DATE_RANGE_KEY);
   if (saved) {
     try {
       return JSON.parse(saved);
@@ -341,25 +44,14 @@ function getInitialDateRange(): DateRange {
   }
 
   const today = new Date();
-  let endYear = today.getFullYear();
-  let endMonth = today.getMonth() - 1;
-  if (endMonth < 0) {
-    endMonth = 11;
-    endYear -= 1;
-  }
-
-  let startMonth = endMonth - 11;
-  let startYear = endYear;
-  if (startMonth < 0) {
-    startMonth += 12;
-    startYear -= 1;
-  }
+  // Month -1 rolls over to December of the previous year.
+  const lastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
 
   return {
-    startYear,
-    startMonth,
-    endYear,
-    endMonth,
+    startYear: lastMonth.getFullYear(),
+    startMonth: lastMonth.getMonth(),
+    endYear: today.getFullYear(),
+    endMonth: today.getMonth(),
   };
 }
 
@@ -410,23 +102,7 @@ const StationAvailability = () => {
   const [isMonthDropdownOpen, setIsMonthDropdownOpen] = useState<boolean>(false);
   const monthDropdownRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!isMonthDropdownOpen) return;
-
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        monthDropdownRef.current &&
-        !monthDropdownRef.current.contains(event.target as Node)
-      ) {
-        setIsMonthDropdownOpen(false);
-      }
-    };
-
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [isMonthDropdownOpen]);
+  useClickOutside(monthDropdownRef, () => setIsMonthDropdownOpen(false), isMonthDropdownOpen);
 
   // Keep dailyMonth in bounds whenever selectedMonth changes
   useEffect(() => {
@@ -445,7 +121,7 @@ const StationAvailability = () => {
   }, [selectedMonth, dailyMonth]);
 
   useEffect(() => {
-    sessionStorage.setItem("stationAvailabilityDate", JSON.stringify(selectedMonth));
+    sessionStorage.setItem(DATE_RANGE_KEY, JSON.stringify(selectedMonth));
   }, [selectedMonth]);
 
   // Fetch station metadata (Prioritas, UPT, Provinsi, Jaringan) for enriched filtering
@@ -964,14 +640,7 @@ const StationAvailability = () => {
         csvContent += `${item.kode},${values.join(",")}\n`;
       });
 
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const link = document.createElement("a");
-      const url = URL.createObjectURL(blob);
-      link.setAttribute("href", url);
-      link.setAttribute("download", `station_availability_monthly_${selectedMonth.startYear}-${selectedMonth.startMonth + 1}_to_${selectedMonth.endYear}-${selectedMonth.endMonth + 1}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      downloadCsv(csvContent, `station_availability_monthly_${selectedMonth.startYear}-${selectedMonth.startMonth + 1}_to_${selectedMonth.endYear}-${selectedMonth.endMonth + 1}.csv`);
     } else {
       // Daily mode CSV export
       const daysInSelectedMonth = new Date(dailyMonth.year, dailyMonth.month + 1, 0).getDate();
@@ -994,16 +663,13 @@ const StationAvailability = () => {
         csvContent += `${item.kode},${values.join(",")}\n`;
       });
 
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const link = document.createElement("a");
-      const url = URL.createObjectURL(blob);
-      link.setAttribute("href", url);
-      link.setAttribute("download", `station_availability_daily_${MONTH_NAMES[dailyMonth.month]}_${dailyMonth.year}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      downloadCsv(csvContent, `station_availability_daily_${MONTH_NAMES[dailyMonth.month]}_${dailyMonth.year}.csv`);
     }
   };
+
+  // Later months have no data yet.
+  const today = new Date();
+  const currentMonth = { year: today.getFullYear(), month: today.getMonth() };
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-50">
@@ -1019,62 +685,27 @@ const StationAvailability = () => {
               <div className="space-y-3">
                 <div className="space-y-2">
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-semibold text-gray-700">Dari:</label>
-                    <input
-                      type="month"
-                      value={`${selectedMonth.startYear}-${String(selectedMonth.startMonth + 1).padStart(2, "0")}`}
-                      max={`${selectedMonth.endYear}-${String(selectedMonth.endMonth + 1).padStart(2, "0")}`}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-
-                        const [year, month] = e.target.value.split("-").map(Number);
-                        const nextStartMonth = month - 1;
-
-                        if (
-                          year > selectedMonth.endYear ||
-                          (year === selectedMonth.endYear &&
-                            nextStartMonth > selectedMonth.endMonth)
-                        ) {
-                          return;
-                        }
-
-                        setSelectedMonth({
-                          ...selectedMonth,
-                          startYear: year,
-                          startMonth: nextStartMonth,
-                        });
-                      }}
-                      className="border border-gray-300 bg-white px-2 py-1.5 rounded text-xs w-full focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    <label htmlFor="availability-from" className="text-xs font-semibold text-gray-700">Dari:</label>
+                    <MonthPicker
+                      id="availability-from"
+                      value={{ year: selectedMonth.startYear, month: selectedMonth.startMonth }}
+                      max={{ year: selectedMonth.endYear, month: selectedMonth.endMonth }}
+                      onChange={({ year, month }) =>
+                        setSelectedMonth({ ...selectedMonth, startYear: year, startMonth: month })
+                      }
                     />
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <label className="text-xs font-semibold text-gray-700">Sampai:</label>
-                    <input
-                      type="month"
-                      value={`${selectedMonth.endYear}-${String(selectedMonth.endMonth + 1).padStart(2, "0")}`}
-                      min={`${selectedMonth.startYear}-${String(selectedMonth.startMonth + 1).padStart(2, "0")}`}
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-
-                        const [year, month] = e.target.value.split("-").map(Number);
-                        const nextEndMonth = month - 1;
-
-                        if (
-                          year < selectedMonth.startYear ||
-                          (year === selectedMonth.startYear &&
-                            nextEndMonth < selectedMonth.startMonth)
-                        ) {
-                          return;
-                        }
-
-                        setSelectedMonth({
-                          ...selectedMonth,
-                          endYear: year,
-                          endMonth: nextEndMonth,
-                        });
-                      }}
-                      className="border border-gray-300 bg-white px-2 py-1.5 rounded text-xs w-full focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    <label htmlFor="availability-to" className="text-xs font-semibold text-gray-700">Sampai:</label>
+                    <MonthPicker
+                      id="availability-to"
+                      value={{ year: selectedMonth.endYear, month: selectedMonth.endMonth }}
+                      min={{ year: selectedMonth.startYear, month: selectedMonth.startMonth }}
+                      max={currentMonth}
+                      onChange={({ year, month }) =>
+                        setSelectedMonth({ ...selectedMonth, endYear: year, endMonth: month })
+                      }
                     />
                   </div>
                 </div>

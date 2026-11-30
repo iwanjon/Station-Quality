@@ -47,13 +47,6 @@ const AvailabilityChartSection = ({
 }: AvailabilityChartSectionProps) => {
   const isPercentage = metric === "percentage";
 
-  const getValue = (point: ChartDataPoint, rangeKey: string) => {
-    if (isPercentage) {
-      return Number(point[rangeKey] ?? 0);
-    }
-
-    return Number(point.counts[rangeKey] ?? 0);
-  };
 
   const getYAxisTicks = () => {
     if (!isPercentage) {

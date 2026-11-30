@@ -18,9 +18,9 @@ const PREFIXES = ["SH", "BH", "HH"];
 const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
   const [latencyData, setLatencyData] = useState<Record<string, { channel: string, data: FormattedLatencyData[] }>>({});
   const [isLoading, setIsLoading] = useState(true);
-  
+
   // --- STATE BARU UNTUK SKALA Y ---
-  const [maxYScale, setMaxYScale] = useState<number>(600); 
+  const [maxYScale, setMaxYScale] = useState<number>(600);
 
   const { ref, inView } = useInView({
     triggerOnce: true,
@@ -32,12 +32,12 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
       if (!stationCode) { setIsLoading(false); return; }
       try {
         const allLatencyData: Record<string, { channel: string, data: FormattedLatencyData[] }> = {};
-        
+
         // --- VARIABEL UNTUK MENYIMPAN NILAI TERTINGGI DARI SEMUA CHANNEL ---
-        let globalMaxLatency = 0; 
+        let globalMaxLatency = 0;
 
         const fetchPromises = COMPONENTS.map(async (comp) => {
-          let finalChannel = `SH${comp}`; 
+          let finalChannel = `SH${comp}`;
           let finalData: FormattedLatencyData[] = [];
 
           for (const prefix of PREFIXES) {
@@ -52,7 +52,7 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
                   .sort((a, b) => new Date(a[0]).getTime() - new Date(b[0]).getTime())
                   .map(([ts, val]) => {
                     const parsedLatency = val === null || val === undefined ? null : (val as number);
-                    
+
                     // Cek dan update nilai globalMaxLatency jika data ini lebih tinggi
                     if (parsedLatency !== null && parsedLatency > globalMaxLatency) {
                       globalMaxLatency = parsedLatency;
@@ -63,7 +63,7 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
                       latency: parsedLatency,
                     };
                   });
-                break; 
+                break;
               }
             } catch (err) {
               // Abaikan error dan coba prefix selanjutnya
@@ -78,16 +78,16 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
 
         // --- HITUNG SKALA Y DINAMIS ---
         // Karena kita ingin nilai tertinggi (globalMax) berada di 80% tinggi chart,
-        // Kita bagi max value dengan 0.8. 
+        // Kita bagi max value dengan 0.8.
         // Fallback ke 10 jika datanya 0 agar chart tidak error (domain: [0, 0])
         const calculatedMaxY = globalMaxLatency > 0 ? Math.ceil(globalMaxLatency / 0.8) : 10;
-        
+
         setMaxYScale(calculatedMaxY);
 
-      } catch (err) { 
-        console.error("Error fetching latency data:", err); 
-      } finally { 
-        setIsLoading(false); 
+      } catch (err) {
+        console.error("Error fetching latency data:", err);
+      } finally {
+        setIsLoading(false);
       }
     };
 
@@ -95,13 +95,13 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
       fetchLatencyData();
     }
   }, [inView, stationCode, isLoading]);
-  
+
   const xAxisConfig = {
     tickFormatter: (tickItem: string) => dayjs(tickItem).format("DD-MMM"),
     angle: -45,
     textAnchor: "end",
     height: 50,
-    interval: 'preserveStartEnd', 
+    interval: 'preserveStartEnd',
   };
 
   return (
@@ -120,16 +120,16 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
                 <div key={comp}>
                   <ChartSlide
                     channel={channelInfo.channel}
-                    titlePrefix="Latency" // <-- Diperbaiki agar tidak double "Latency - BHE - BHE"
+                    titlePrefix="Latency"
                     data={channelInfo.data}
                     lines={[{ dataKey: "latency", stroke: ["#8b5cf6", "#ec4899", "#f97316"][idx] }]}
-                    
+
                     // --- APPLY SKALA Y YANG SAMA KE SEMUA CHART ---
-                    yAxisProps={{ domain: [0, maxYScale] }} 
-                    
+                    yAxisProps={{ domain: [0, maxYScale] }}
+
                     referenceLines={[{ y: 180, label: "", stroke: "black" }]}
                     height={180}
-                    xAxisProps={xAxisConfig} 
+                    xAxisProps={xAxisConfig}
                   />
                 </div>
               );

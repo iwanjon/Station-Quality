@@ -1,133 +1,87 @@
-// scripts/fetchAvailabilityHistory.js
+// Scheduled task: store yesterday's mean availability of every station.
 
 import axios from 'axios';
-import pool from '../config/database.js';
 import dayjs from 'dayjs';
+import { Op } from 'sequelize';
+import { Stasiun, Availability } from '../models/index.js';
+import { API_BASE_URL, API_KEY } from '../config/env.js';
 
-const API_BASE_URL = process.env.API_BASE_URL;
-const API_KEY = process.env.API_KEY;
+const log = (message) => console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ${message}`);
 
 /**
- * Fungsi utama untuk mengambil data availability dari API eksternal dan menyimpannya ke database.
+ * Mean of the channels that delivered data in one upstream record, or null if none did.
+ * Unlike the live endpoint (services/availability.service.js), zero channels are ignored here.
  */
+export function dailyMean(record) {
+  if (!record) return null;
+  const values = Object.keys(record)
+    .filter((key) => /[NEZ]$/.test(key))
+    .map((key) => parseFloat(record[key]) || 0)
+    .filter((value) => value > 0);
+  if (values.length === 0) return null;
+  const sum = values.reduce((total, value) => total + value, 0);
+  return Math.round((sum / values.length) * 100) / 100;
+}
+
+/** Ids of the stations that already have a row for `date` (YYYY-MM-DD). */
+const stationsAlreadyStored = async (date) => {
+  const start = dayjs(date).startOf('day');
+  const rows = await Availability.findAll({
+    attributes: ['stasiun_id'],
+    where: {
+      tanggal: {
+        [Op.gte]: start.format('YYYY-MM-DD HH:mm:ss'),
+        [Op.lt]: start.add(1, 'day').format('YYYY-MM-DD HH:mm:ss'),
+      },
+    },
+    raw: true,
+  });
+  return new Set(rows.map((row) => row.stasiun_id));
+};
+
+/** Errors are rethrown so that the scheduler can retry. */
 export async function runAvailabilityTask() {
-  console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 🚀 Memulai tugas pengambilan data availability...`);
+  log('🚀 Memulai tugas pengambilan data availability...');
 
   try {
-    // Set tanggal kemarin sebagai target
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
-    const targetDate = yesterday.toISOString().split('T')[0]; // Format YYYY-MM-DD
+    const targetDate = yesterday.toISOString().split('T')[0]; // YYYY-MM-DD (UTC)
 
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 📅 Mengambil data availability untuk tanggal: ${targetDate}`);
-
-    // 1. Fetch data availability dari API untuk tanggal kemarin
-    const apiUrl = `${API_BASE_URL}/qc/data/availability/`;
-
-    const response = await axios.get(apiUrl, {
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-        Accept: "application/json"
-      },
-      params: {
-        start_date: targetDate,
-        end_date: targetDate
-      },
-      timeout: 90000
+    log(`📅 Mengambil data availability untuk tanggal: ${targetDate}`);
+    const response = await axios.get(`${API_BASE_URL}/qc/data/availability/`, {
+      headers: { Authorization: `Bearer ${API_KEY}`, Accept: 'application/json' },
+      params: { start_date: targetDate, end_date: targetDate },
+      timeout: 90000,
     });
+    const upstream = response.data.data;
+    log(`✅ API mengembalikan ${Object.keys(upstream).length} stasiun untuk ${targetDate}`);
 
-    const apiResponse = response.data;
-    const availabilityData = apiResponse.data;
-
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ✅ API mengembalikan ${Object.keys(availabilityData).length} stasiun untuk ${targetDate}`);
-
-    // 2. Fetch semua stasiun dari database (hanya yang aktif dan nonaktif)
-    const [stationRows] = await pool.query(`
-      SELECT stasiun_id, kode_stasiun
-      FROM stasiun
-      WHERE status != "dismantled"
-      ORDER BY kode_stasiun
-    `);
-
-    if (stationRows.length === 0) {
-      console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] 🟡 Tidak ada stasiun yang ditemukan di database`);
+    const stations = await Stasiun.findAll({
+      attributes: ['stasiun_id', 'kode_stasiun'],
+      where: { status: { [Op.ne]: 'dismantled' } },
+      order: [['kode_stasiun', 'ASC']],
+      raw: true,
+    });
+    if (stations.length === 0) {
+      log('🟡 Tidak ada stasiun yang ditemukan di database');
       return;
     }
 
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ✅ Ditemukan ${stationRows.length} stasiun di database`);
+    // One query for what exists and one INSERT for the rest, instead of two per station.
+    const stored = await stationsAlreadyStored(targetDate);
+    const rows = stations
+      .filter((station) => !stored.has(station.stasiun_id))
+      .map((station) => ({
+        stasiun_id: station.stasiun_id,
+        tanggal: targetDate,
+        nilai_availability: dailyMean(upstream[station.kode_stasiun]?.[0]),
+      }));
+    if (rows.length > 0) await Availability.bulkCreate(rows);
 
-    // 3. Process dan hitung rata-rata availability per stasiun
-    let processedCount = 0;
-    let insertedCount = 0;
-    let skippedCount = 0;
-
-    for (const station of stationRows) {
-      const { stasiun_id, kode_stasiun } = station;
-
-      try {
-        // Check apakah data untuk tanggal ini sudah ada
-        const [existingRows] = await pool.query(`
-          SELECT availability_id
-          FROM availability
-          WHERE stasiun_id = ? AND DATE(tanggal) = ?
-        `, [stasiun_id, targetDate]);
-
-        if (existingRows.length > 0) {
-          console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ⏭️ Data sudah ada untuk stasiun ${kode_stasiun} pada ${targetDate}, dilewati`);
-          skippedCount++;
-          continue;
-        }
-
-        // Hitung rata-rata availability dari API data
-        let averageAvailability = null;
-
-        if (availabilityData[kode_stasiun] && availabilityData[kode_stasiun].length > 0) {
-          const stationData = availabilityData[kode_stasiun][0]; // Data untuk tanggal target
-
-          // Cari semua channel yang berakhiran N, E, atau Z
-          const channelKeys = Object.keys(stationData).filter(key =>
-            key.endsWith('N') || key.endsWith('E') || key.endsWith('Z')
-          );
-
-          if (channelKeys.length > 0) {
-            // Ambil nilai dari channel yang ditemukan
-            const channelValues = channelKeys
-              .map(key => parseFloat(stationData[key]) || 0)
-              .filter(val => !isNaN(val) && val > 0); // Filter nilai valid saja
-
-            if (channelValues.length > 0) {
-              // Hitung rata-rata
-              const sum = channelValues.reduce((acc, val) => acc + val, 0);
-              averageAvailability = Math.round((sum / channelValues.length) * 100) / 100;
-            }
-          }
-        }
-
-        // Insert ke tabel availability
-        await pool.query(`
-          INSERT INTO availability (stasiun_id, tanggal, nilai_availability)
-          VALUES (?, ?, ?)
-        `, [stasiun_id, targetDate, averageAvailability]);
-
-        processedCount++;
-        insertedCount++;
-
-        console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ✅ Diproses stasiun ${kode_stasiun}: ${averageAvailability !== null ? averageAvailability + '%' : 'null'}`);
-
-      } catch (stationError) {
-        console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ❌ Error memproses stasiun ${kode_stasiun}:`, stationError.message);
-        // Continue processing other stations
-      }
-    }
-
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ✅ Pengambilan data availability harian selesai:`);
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}]    📊 Diproses: ${processedCount} stasiun`);
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}]    💾 Dimasukkan: ${insertedCount} record`);
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}]    ⏭️ Dilewati: ${skippedCount} record yang sudah ada`);
-    console.log(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}]    📅 Tanggal: ${targetDate}`);
-
+    log(`✅ Selesai untuk ${targetDate}: ${rows.length} record dimasukkan, `
+      + `${stations.length - rows.length} sudah ada (dilewati)`);
   } catch (error) {
-    // Melemparkan error kembali agar fungsi runTaskWithRetry bisa menangkapnya.
     console.error(`[${dayjs().format('YYYY-MM-DD HH:mm:ss')}] ❌ Gagal menjalankan tugas:`, error.message);
     throw error;
   }

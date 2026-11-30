@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Upload, Image as ImageIcon, Camera, Trash2, X, Check } from 'lucide-react';
 import axiosServer from '../utilities/AxiosServer';
+import { getPhotoArray, getPhotoUrl } from "../utilities/photos";
 
 interface PhotoUploadProps {
   stationCode: string;
@@ -26,19 +27,7 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
   const [selectedPhotos, setSelectedPhotos] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const getPhotoArray = (photoString: string | null): string[] => {
-    if (!photoString) return [];
-    return photoString.split(',').filter((p) => p.trim());
-  };
 
-  const getPhotoUrl = (photoPath: string) => {
-    if (photoPath.startsWith('http')) {
-      return photoPath;
-    }
-
-    const baseUrl = import.meta.env.VITE_SERVER_BASE_URL || 'http://localhost:5000';
-    return `${baseUrl}${photoPath}`;
-  };
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
@@ -100,7 +89,7 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
     setIsUploading(true);
     setPreviewUrl(null);
 
-    let latestPhotoPaths = currentPhoto;
+    let latestPhotoPaths: string | null = currentPhoto ?? null;
     let successfulUploads = 0;
     let failedUploads = 0;
     const failedFileNames: string[] = [];
@@ -262,7 +251,7 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
 
     setIsDeleting(true);
 
-    let latestPhotoPaths = currentPhoto;
+    let latestPhotoPaths: string | null = currentPhoto ?? null;
     let successfulDeletes = 0;
     let failedDeletes = 0;
     const failedPhotoPaths: string[] = [];
@@ -316,7 +305,7 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
     }
   };
 
-  const photos = getPhotoArray(currentPhoto);
+  const photos = getPhotoArray(currentPhoto ?? null);
   const selectedCount = selectedPhotos.length;
   const allPhotosSelected = photos.length > 0 && selectedCount === photos.length;
 

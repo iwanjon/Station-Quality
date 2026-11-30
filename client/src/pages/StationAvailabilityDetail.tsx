@@ -4,68 +4,12 @@ import MainLayout from "../layouts/MainLayout";
 import axiosServer from "../utilities/AxiosServer";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { ChevronLeft } from "lucide-react";
-
-// Configuration for availability ranges, colors, and labels per BMKG mentor guidelines:
-// - >= 97%: Sangat Baik (Hijau)
-// - 90 - 97%: Baik (Kuning)
-// - 50 - 89%: Kurang Baik (Oren)
-// - < 50%: Buruk (Merah)
-const AVAILABILITY_CONFIG = {
-  ranges: [
-    {
-      key: '≥ 97% (Sangat Baik)',
-      label: '≥ 97% (Sangat Baik)',
-      min: 97,
-      max: 100,
-      chartColor: '#16a34a',
-      legendColor: 'bg-green-600',
-      tableColor: 'text-green-600'
-    },
-    {
-      key: '90 - 97% (Baik)',
-      label: '90 - 97% (Baik)',
-      min: 90,
-      max: 96.9999,
-      chartColor: '#eab308',
-      legendColor: 'bg-yellow-500',
-      tableColor: 'text-yellow-600'
-    },
-    {
-      key: '50 - 89% (Kurang Baik)',
-      label: '50 - 89% (Kurang Baik)',
-      min: 50,
-      max: 89.9999,
-      chartColor: '#f97316',
-      legendColor: 'bg-orange-500',
-      tableColor: 'text-orange-500'
-    },
-    {
-      key: '< 50% (Buruk)',
-      label: '< 50% (Buruk)',
-      min: 0,
-      max: 49.9999,
-      chartColor: '#ef4444',
-      legendColor: 'bg-red-500',
-      tableColor: 'text-red-500'
-    }
-  ]
-};
+import { AVAILABILITY_CONFIG, findAvailabilityRange } from "../utilities/availability";
+import { StationSelect } from "../components/StationSelect";
+import { useStationCodes } from "../hooks/useStationCodes";
 
 // Helper function to get chart color for a value
-function getChartColorForValue(value: number | null): string {
-  const fallbackColor = AVAILABILITY_CONFIG.ranges[AVAILABILITY_CONFIG.ranges.length - 1].chartColor;
-  if (value === null || value === undefined || isNaN(value)) {
-    return fallbackColor; // Fallback to < 50% (Buruk)
-  }
-
-  for (const range of AVAILABILITY_CONFIG.ranges) {
-    if (value >= range.min && value <= range.max) {
-      return range.chartColor;
-    }
-  }
-
-  return fallbackColor; // fallback
-}
+const getChartColorForValue = (value: number | null) => findAvailabilityRange(value).chartColor;
 
 interface ChartDataPoint {
   date: string;
@@ -80,17 +24,12 @@ interface AvailabilityRecord {
   note?: string;
 }
 
-interface StationData {
-  kode_stasiun: string;
-}
-
 const StationAvailabilityDetail = () => {
   const { stationCode } = useParams<{ stationCode: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [stationList, setStationList] = useState<string[]>([]);
   const [selectedStation, setSelectedStation] = useState<string | undefined>(stationCode);
   const [chartData, setChartData] = useState<ChartDataPoint[]>([]);
 
@@ -239,24 +178,7 @@ const StationAvailabilityDetail = () => {
     }
   }, [stationCode, selectedMonth, selectedYear]);
 
-  useEffect(() => {
-    let mounted = true;
-    axiosServer
-      .get("/api/stasiun")
-      .then((res) => {
-        if (!mounted) return;
-        const codes = (res.data || []).map((s: StationData) => s.kode_stasiun);
-        setStationList(codes);
-        
-        if (!stationCode && codes.length > 0) {
-          navigate(`/station-availability/${codes[0]}`, { replace: true });
-        }
-      })
-      .catch(() => {
-        if (!mounted) setStationList([]);
-      });
-    return () => { mounted = false; };
-  }, [navigate, stationCode]);
+  const stationList = useStationCodes(stationCode, "/station-availability");
 
   useEffect(() => {
     if (stationCode) {
@@ -297,34 +219,15 @@ const StationAvailabilityDetail = () => {
             </button>
 
             <div className="flex items-center space-x-3">
-              <div
-                aria-hidden
-                className="min-w-[90px] bg-gray-200 text-gray-800 font-bold px-3 py-2 rounded-md text-sm flex items-center justify-center"
-              >
-                Stasiun
-              </div>
-
-              <div className="relative">
-                <select
-                  value={selectedStation ?? ""}
-                  onChange={(e) => {
-                    if (e.target.value) navigate(`/station-availability/${e.target.value}?year=${selectedYear}&month=${selectedMonth + 1}`);
-                  }}
-                  className="appearance-none min-w-[160px] border border-gray-300 rounded px-3 pr-10 py-2 text-sm text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                >
-                  {stationList.length === 0 && <option value="">Loading...</option>}
-                  {stationList.map((station) => (
-                    <option key={station} value={station}>{station}</option>
-                  ))}
-                </select>
-
-                <div className="pointer-events-none absolute right-2 top-1/2 transform -translate-y-1/2 flex items-center">
-                  <span className="w-px h-6 bg-gray-200 mr-2" />
-                  <svg className="w-4 h-4 text-gray-400" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                    <path d="M6 8l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                  </svg>
-                </div>
-              </div>
+              <StationSelect
+              label="Stasiun"
+              size="wide"
+              value={selectedStation ?? ""}
+              codes={stationList}
+              onSelect={(code) => {
+                if (code) navigate(`/station-availability/${code}?year=${selectedYear}&month=${selectedMonth + 1}`);
+              }}
+            />
             </div>
           </div>
 
@@ -359,34 +262,15 @@ const StationAvailabilityDetail = () => {
           </button>
 
           <div className="flex items-center space-x-3">
-            <div
-              aria-hidden
-              className="min-w-[90px] bg-gray-200 text-gray-800 font-bold px-3 py-2 rounded-md text-sm flex items-center justify-center"
-            >
-              Stasiun
-            </div>
-
-            <div className="relative">
-              <select
-                value={selectedStation ?? ""}
-                onChange={(e) => {
-                  if (e.target.value) navigate(`/station-availability/${e.target.value}?year=${selectedYear}&month=${selectedMonth + 1}`);
-                }}
-                className="appearance-none min-w-[160px] border border-gray-300 rounded px-3 pr-10 py-2 text-sm text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-              >
-                {stationList.length === 0 && <option value="">Loading...</option>}
-                {stationList.map((station) => (
-                  <option key={station} value={station}>{station}</option>
-                ))}
-              </select>
-
-              <div className="pointer-events-none absolute right-2 top-1/2 transform -translate-y-1/2 flex items-center">
-                <span className="w-px h-6 bg-gray-200 mr-2" />
-                <svg className="w-4 h-4 text-gray-400" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                  <path d="M6 8l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                </svg>
-              </div>
-            </div>
+            <StationSelect
+              label="Stasiun"
+              size="wide"
+              value={selectedStation ?? ""}
+              codes={stationList}
+              onSelect={(code) => {
+                if (code) navigate(`/station-availability/${code}?year=${selectedYear}&month=${selectedMonth + 1}`);
+              }}
+            />
           </div>
         </div>
 
@@ -442,13 +326,13 @@ const StationAvailabilityDetail = () => {
                       fontSize={12}
                     />
                     <Tooltip
-                      formatter={(value: number) => [
-                        value > 0 ? `${value}%` : 'No Data',
+                      formatter={(value) => [
+                        (value as number) > 0 ? `${value}%` : 'No Data',
                         'Availability'
                       ]}
-                      labelFormatter={(label: string) => {
+                      labelFormatter={(label) => {
                         // label is date string like "2025-10-01"
-                        const date = new Date(label + 'T00:00:00');
+                        const date = new Date((label as string) + 'T00:00:00');
                         return date.toLocaleDateString('id-ID', {
                           month: 'short',
                           day: 'numeric',
