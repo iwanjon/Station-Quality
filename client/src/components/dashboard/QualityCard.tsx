@@ -21,7 +21,7 @@ export const QualityCard = memo(({
   onSelect?: (key: string) => void;
 }) => {
   return (
-    <InfoCard title="Data Quality" className="min-h-[340px]">
+    <InfoCard title="Data Quality" headerNote="Seismometer only (current version)" className="min-h-[340px]">
       <div className="flex flex-1 min-w-0 flex-col w-full">
         <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.1fr)_minmax(140px,0.9fr)] gap-2 flex-1 items-stretch">
           {/* Quality Pie Chart */}
