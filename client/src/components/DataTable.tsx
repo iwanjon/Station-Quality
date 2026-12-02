@@ -10,6 +10,37 @@ import {
   type ColumnDef,
 } from "@tanstack/react-table";
 
+/** The fixed wording of the table. The default is Indonesian, as on the other pages. */
+export interface DataTableLabels {
+  noData: string;
+  previous: string;
+  next: string;
+  page: string;
+  of: string;
+  goToPage: string;
+  show: string;
+}
+
+const INDONESIAN_LABELS: DataTableLabels = {
+  noData: "Tidak ada data tersedia",
+  previous: "Sebelumnya",
+  next: "Selanjutnya",
+  page: "Halaman",
+  of: "dari",
+  goToPage: "Ke halaman",
+  show: "Tampilkan",
+};
+
+export const ENGLISH_TABLE_LABELS: DataTableLabels = {
+  noData: "No data available",
+  previous: "Previous",
+  next: "Next",
+  page: "Page",
+  of: "of",
+  goToPage: "Go to page",
+  show: "Show",
+};
+
 export interface DataTableProps<TData> {
   columns: (ColumnDef<TData> & { size?: number })[];
   data: TData[];
@@ -17,6 +48,14 @@ export interface DataTableProps<TData> {
   setGlobalFilter?: (value: string) => void;
   showGlobalSearch?: boolean;
   searchPlaceholder?: string;
+  /** Sorting applied on first render. Default: none. */
+  initialSorting?: SortingState;
+  /** When given, shows "Showing X of {totalCount}" above the table. */
+  totalCount?: number;
+  /** Wording of the buttons and messages; pass ENGLISH_TABLE_LABELS for an English page. */
+  labels?: Partial<DataTableLabels>;
+  /** The page already filters `data` itself: do not filter it again here, only show the search box. */
+  manualGlobalFilter?: boolean;
 }
 
 // Komponen icon sorting dengan SVG dan Tailwind
@@ -72,8 +111,13 @@ function DataTable<TData extends object>({
   setGlobalFilter: setGlobalFilterProp,
   showGlobalSearch = true,
   searchPlaceholder = "Cari",
+  initialSorting,
+  totalCount,
+  labels: labelOverrides,
+  manualGlobalFilter = false,
 }: DataTableProps<TData>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const labels = { ...INDONESIAN_LABELS, ...labelOverrides };
+  const [sorting, setSorting] = React.useState<SortingState>(initialSorting ?? []);
 
   // Gunakan state internal hanya jika prop tidak diberikan
   const [internalGlobalFilter, setInternalGlobalFilter] =
@@ -108,6 +152,7 @@ function DataTable<TData extends object>({
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilterValue,
     onPaginationChange: setPagination,
+    manualFiltering: manualGlobalFilter,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
@@ -158,6 +203,14 @@ function DataTable<TData extends object>({
             className="w-full max-w-xl border border-gray-300 px-3 py-2 rounded text-sm"
           />
         </div>
+      )}
+
+      {totalCount !== undefined && (
+        <p className="mb-2 text-sm text-gray-600">
+          Showing{" "}
+          <strong>{table.getFilteredRowModel().rows.length.toLocaleString("en-US")}</strong>{" "}
+          of {totalCount.toLocaleString("en-US")}
+        </p>
       )}
 
       {/* Single native horizontal scroll viewport for the DataTable */}
@@ -248,6 +301,10 @@ function DataTable<TData extends object>({
                     const isSticky = (cell.column.columnDef.meta as any)?.sticky;
                     const noPadding = (cell.column.columnDef.meta as any)?.noPadding;
                     const stickyLeft = stickyLeftOffsets[cell.column.id] ?? 0;
+                    // A column may colour its whole cell: meta.cellStyle(row) gives the cell's style.
+                    const cellStyle = (
+                      cell.column.columnDef.meta as { cellStyle?: (row: TData) => React.CSSProperties } | undefined
+                    )?.cellStyle?.(row.original);
                     return (
                       <td
                         key={cell.id}
@@ -256,7 +313,7 @@ function DataTable<TData extends object>({
                         } ${
                           isSticky ? "sticky bg-white z-10 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)]" : ""
                         }`}
-                        style={{ left: isSticky ? `${stickyLeft}px` : undefined }}
+                        style={{ left: isSticky ? `${stickyLeft}px` : undefined, ...cellStyle }}
                       >
                         {flexRender(
                           cell.column.columnDef.cell,
@@ -273,7 +330,7 @@ function DataTable<TData extends object>({
                   colSpan={columns.length}
                   className="text-center p-4 text-gray-500"
                 >
-                  Tidak ada data tersedia
+                  {labels.noData}
                 </td>
               </tr>
             )}
@@ -288,13 +345,13 @@ function DataTable<TData extends object>({
           onClick={() => table.previousPage()}
           disabled={!table.getCanPreviousPage()}
         >
-          Sebelumnya
+          {labels.previous}
         </button>
 
         <span>
-          Halaman{" "}
+          {labels.page}{" "}
           <strong>
-            {table.getState().pagination.pageIndex + 1} dari{" "}
+            {table.getState().pagination.pageIndex + 1} {labels.of}{" "}
             {table.getPageCount()}
           </strong>
         </span>
@@ -304,12 +361,12 @@ function DataTable<TData extends object>({
           onClick={() => table.nextPage()}
           disabled={!table.getCanNextPage()}
         >
-          Selanjutnya
+          {labels.next}
         </button>
 
         <div className="flex items-center gap-2 ml-2">
           <label htmlFor="page-input" className="text-sm">
-            Ke halaman
+            {labels.goToPage}
           </label>
 
           <input
@@ -335,7 +392,7 @@ function DataTable<TData extends object>({
         >
           {[5, 10, 20, 50].map((size) => (
             <option key={size} value={size}>
-              Tampilkan {size}
+              {labels.show} {size}
             </option>
           ))}
         </select>

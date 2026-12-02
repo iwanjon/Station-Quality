@@ -3,28 +3,25 @@ import dayjs from "dayjs";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { Link } from "react-router-dom";
 import { InfoCard } from "./InfoCard";
-import { STATUS_COLORS } from "../../utilities/statusColors";
-
-const QUALITY_COLORS = [STATUS_COLORS.green, STATUS_COLORS.orange, STATUS_COLORS.red, STATUS_COLORS.grey];
-
-const QUALITY_LABELS = [
-  { label: "GOOD", color: STATUS_COLORS.green },
-  { label: "FAIR", color: STATUS_COLORS.orange },
-  { label: "POOR", color: STATUS_COLORS.red },
-  { label: "NO DATA", color: STATUS_COLORS.grey },
-];
+import { QUALITY_CATEGORIES } from "./qualityCategory";
 
 export const QualityCard = memo(({
   qualityPieData,
   selectedDate,
   isHistoricalLoading,
+  selected,
+  onSelect,
 }: {
   qualityPieData: { name: string; value: number }[];
   selectedDate: Date;
   isHistoricalLoading: boolean;
+  /** Category the table is filtered by, if any. */
+  selected?: string | null;
+  /** Called with a category key when a slice or legend row is clicked. */
+  onSelect?: (key: string) => void;
 }) => {
   return (
-    <InfoCard title="Quality" className="min-h-[340px]">
+    <InfoCard title="Data Quality" className="min-h-[340px]">
       <div className="flex flex-1 min-w-0 flex-col w-full">
         <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.1fr)_minmax(140px,0.9fr)] gap-2 flex-1 items-stretch">
           {/* Quality Pie Chart */}
@@ -42,16 +39,19 @@ export const QualityCard = memo(({
                   outerRadius="52%"
                   label
                   isAnimationActive={false}
+                  style={{ cursor: onSelect ? "pointer" : undefined }}
+                  onClick={(slice) => {
+                    if (slice?.name !== undefined) onSelect?.(String(slice.name));
+                  }}
                 >
                   {qualityPieData.map((entry, idx) => (
                     <Cell
                       key={`cell-q-${idx}`}
                       fill={
-                        QUALITY_LABELS.find(
-                          (item) => item.label === entry.name
-                        )?.color ??
-                        QUALITY_COLORS[idx % QUALITY_COLORS.length]
+                        QUALITY_CATEGORIES.find((item) => item.key === entry.name)?.color ??
+                        QUALITY_CATEGORIES[QUALITY_CATEGORIES.length - 1].color
                       }
+                      fillOpacity={selected && selected !== entry.name ? 0.3 : 1}
                     />
                   ))}
                 </Pie>
@@ -62,16 +62,23 @@ export const QualityCard = memo(({
 
           {/* Quality Legend and Counts */}
           <div className="flex flex-col justify-center border-t border-gray-200 pt-2 md:border-t-0 md:border-l md:pt-0 md:pl-3">
-            {QUALITY_LABELS.map((item) => {
+            {QUALITY_CATEGORIES.map((item) => {
               const count =
                 qualityPieData.find(
-                  (entry) => entry.name === item.label
+                  (entry) => entry.name === item.key
                 )?.value ?? 0;
+              const isSelected = selected === item.key;
 
               return (
-                <div
-                  key={item.label}
-                  className="flex items-center justify-between gap-2 border-b border-gray-100 py-2 last:border-b-0"
+                <button
+                  type="button"
+                  key={item.key}
+                  onClick={() => onSelect?.(item.key)}
+                  aria-pressed={isSelected}
+                  title="Click to filter the table"
+                  className={`flex w-full items-center justify-between gap-2 border-b border-gray-100 py-2 text-left last:border-b-0 hover:bg-gray-50 ${
+                    isSelected ? "bg-blue-50 font-semibold" : ""
+                  }`}
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span
@@ -79,14 +86,14 @@ export const QualityCard = memo(({
                       style={{ backgroundColor: item.color }}
                     />
                     <span className="text-xs text-gray-700">
-                      {item.label}
+                      {item.key}
                     </span>
                   </div>
 
                   <span className="text-xs font-semibold tabular-nums text-gray-900">
                     {count.toLocaleString("en-US")}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>

@@ -6,9 +6,15 @@ export const hasAccessorKey = <T,>(
 ): column is ColumnDef<T> & { accessorKey: string } =>
   "accessorKey" in column && typeof column.accessorKey === "string";
 
-/** Entries for ColumnVisibilityDropdown. */
+/**
+ * Entries for ColumnVisibilityDropdown. A column whose header is not plain text can name itself
+ * with `meta: { label: "..." }`.
+ */
 export const getColumnVisibilityOptions = <T,>(columns: ColumnDef<T>[]) =>
   columns.filter(hasAccessorKey).map((column) => ({
     key: column.accessorKey,
-    label: typeof column.header === "string" ? column.header : column.accessorKey,
+    label:
+      typeof column.header === "string"
+        ? column.header
+        : (column.meta as { label?: string } | undefined)?.label ?? column.accessorKey,
   }));

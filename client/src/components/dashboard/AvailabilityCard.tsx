@@ -23,13 +23,19 @@ export const AvailabilityCard = memo(({
   availabilityPieData,
   selectedDate,
   isHistoricalLoading,
+  selected,
+  onSelect,
 }: {
   availabilityPieData: { name: string; value: number }[];
   selectedDate: Date;
   isHistoricalLoading: boolean;
+  /** Category the table is filtered by, if any. */
+  selected?: string | null;
+  /** Called with a category key when a slice or legend row is clicked. */
+  onSelect?: (key: string) => void;
 }) => {
   return (
-    <InfoCard title="Availability" className="min-h-[340px]">
+    <InfoCard title="Data Availability" className="min-h-[340px]">
       <div className="flex flex-1 min-w-0 flex-col w-full">
         <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.1fr)_minmax(140px,0.9fr)] gap-2 flex-1 items-stretch">
           {/* Availability Pie Chart */}
@@ -47,6 +53,10 @@ export const AvailabilityCard = memo(({
                   outerRadius="52%"
                   label
                   isAnimationActive={false}
+                  style={{ cursor: onSelect ? "pointer" : undefined }}
+                  onClick={(slice) => {
+                    if (slice?.name !== undefined) onSelect?.(String(slice.name));
+                  }}
                 >
                   {availabilityPieData.map((entry, idx) => (
                     <Cell
@@ -55,6 +65,7 @@ export const AvailabilityCard = memo(({
                         AVAILABILITY_COLOR_MAP[entry.name] ??
                         "#a3a3a3"
                       }
+                      fillOpacity={selected && selected !== entry.name ? 0.3 : 1}
                     />
                   ))}
                 </Pie>
@@ -70,11 +81,18 @@ export const AvailabilityCard = memo(({
                 availabilityPieData.find(
                   (entry) => entry.name === item.key
                 )?.value ?? 0;
+              const isSelected = selected === item.key;
 
               return (
-                <div
+                <button
+                  type="button"
                   key={item.key}
-                  className="flex items-center justify-between gap-2 border-b border-gray-100 py-2 last:border-b-0"
+                  onClick={() => onSelect?.(item.key)}
+                  aria-pressed={isSelected}
+                  title="Click to filter the table"
+                  className={`flex w-full items-center justify-between gap-2 border-b border-gray-100 py-2 text-left last:border-b-0 hover:bg-gray-50 ${
+                    isSelected ? "bg-blue-50 font-semibold" : ""
+                  }`}
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     <span
@@ -89,7 +107,7 @@ export const AvailabilityCard = memo(({
                   <span className="text-xs font-semibold tabular-nums text-gray-900">
                     {count.toLocaleString("en-US")}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>

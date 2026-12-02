@@ -10,4 +10,9 @@ export const STATUS_COLORS = {
   red: "#ef4444",
   grey: "#a3a3a3", // no data
   black: "#222222", // station off
+  purple: "#7c3aed", // a value that cannot be right (negative latency): check the station clock
 } as const;
+
+/** Text colour for a cell filled with `color`: black, except white on the dark colours (black, purple). */
+export const textColorOn = (color: string): string =>
+  color === STATUS_COLORS.black || color === STATUS_COLORS.purple ? "#ffffff" : "#111827";

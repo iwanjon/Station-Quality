@@ -16,32 +16,55 @@ export const parseLatencyToSeconds = (latencyString?: string | null): number | n
  * The latency bands. This is the only place the numbers are defined: the map triangles, the
  * legend and the ON/OFF count all read it. A latency belongs to the first band whose
  * `belowSeconds` it is under. The last band is "OFF" (30 minutes or more, or no value).
+ *
+ * The first band, `<0s`, is a negative latency. It cannot be real: the station clock is ahead of
+ * the server's. It is not OFF (data is arriving) and not green (the value is wrong), so it gets
+ * its own colour and a warning sign (`warning`).
  */
 export const LATENCY_BANDS = [
-  { key: "<10s", belowSeconds: 10, color: STATUS_COLORS.green, isOff: false },
-  { key: "<1m", belowSeconds: 60, color: STATUS_COLORS.yellow, isOff: false },
-  { key: "<3m", belowSeconds: 180, color: STATUS_COLORS.orange, isOff: false },
-  { key: "<30m", belowSeconds: 1800, color: STATUS_COLORS.red, isOff: false },
-  { key: ">30m", belowSeconds: Infinity, color: STATUS_COLORS.black, isOff: true },
+  { key: "<0s", label: "⚠ <0s", belowSeconds: 0, color: STATUS_COLORS.purple, isOff: false, warning: true },
+  { key: "<10s", label: "<10s", belowSeconds: 10, color: STATUS_COLORS.green, isOff: false, warning: false },
+  { key: "<1m", label: "<1m", belowSeconds: 60, color: STATUS_COLORS.yellow, isOff: false, warning: false },
+  { key: "<3m", label: "<3m", belowSeconds: 180, color: STATUS_COLORS.orange, isOff: false, warning: false },
+  { key: "<30m", label: "<30m", belowSeconds: 1800, color: STATUS_COLORS.red, isOff: false, warning: false },
+  { key: ">30m", label: ">30m", belowSeconds: Infinity, color: STATUS_COLORS.black, isOff: true, warning: false },
 ] as const;
+
+/** Shown when the mouse is over a `warning` band. */
+export const NEGATIVE_LATENCY_NOTE = "Negative latency: the station clock is ahead of the server. Check the station time.";
 
 export type LatencyBand = (typeof LATENCY_BANDS)[number];
 
 const OFF_BAND = LATENCY_BANDS[LATENCY_BANDS.length - 1];
 
-/** Band of a station: its lowest valid latency among the first three values; OFF when none is valid. */
-export const getLatencyBand = (input: { latencyStrings: string[] }): LatencyBand => {
-  const validLatencies = [0, 1, 2]
-    .map((i) => parseLatencyToSeconds(input.latencyStrings[i]))
-    .filter((sec): sec is number => sec !== null);
+/**
+ * The latency of a station: its lowest valid value among the first three, as seconds and as the
+ * text SLMON sent. OFF (no seconds) when the first value is NA or none is valid.
+ */
+export const getPrimaryLatency = (
+  input: { latencyStrings: string[]; lastDataStrings?: string[] }
+): { seconds: number | null; text: string; band: LatencyBand; lastData: string | null } => {
+  /** The time (UTC, to the second) of the last data of channel `i`; the feed adds fractions of a second. */
+  const lastDataOf = (i: number) => input.lastDataStrings?.[i]?.slice(0, 19) || null;
 
-  if (input.latencyStrings[0]?.toUpperCase() === "NA" || validLatencies.length === 0) {
-    return OFF_BAND;
+  const valid = [0, 1, 2]
+    .map((i) => ({ seconds: parseLatencyToSeconds(input.latencyStrings[i]), text: input.latencyStrings[i], index: i }))
+    .filter((v): v is { seconds: number; text: string; index: number } => v.seconds !== null);
+
+  if (input.latencyStrings[0]?.toUpperCase() === "NA" || valid.length === 0) {
+    // OFF: the newest last-data time of the three channels, if there is one.
+    const newest = [0, 1, 2].map(lastDataOf).filter((t): t is string => t !== null).sort().at(-1) ?? null;
+    return { seconds: null, text: "OFF", band: OFF_BAND, lastData: newest };
   }
 
-  const minLatencySec = Math.min(...validLatencies);
-  return LATENCY_BANDS.find((band) => minLatencySec < band.belowSeconds) ?? OFF_BAND;
+  const lowest = valid.reduce((a, b) => (b.seconds < a.seconds ? b : a));
+  const band = LATENCY_BANDS.find((b) => lowest.seconds < b.belowSeconds) ?? OFF_BAND;
+  return { seconds: lowest.seconds, text: lowest.text, band, lastData: lastDataOf(lowest.index) };
 };
+
+/** Band of a station (see getPrimaryLatency). */
+export const getLatencyBand = (input: { latencyStrings: string[]; lastDataStrings?: string[] }): LatencyBand =>
+  getPrimaryLatency(input).band;
 
 export const getTriangleColor = <T extends { latencyStrings: string[] }>(input: T): string =>
   getLatencyBand(input).color;
