@@ -800,7 +800,9 @@ const Dashboard = () => {
 
       {/* --- TOP ROW: DATE PICKER, OPERATIONAL, METADATA --- */}
             {/* --- DASHBOARD SUMMARY AND CHARTS --- */}
-      <div className="grid grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)] gap-3 mt-3 items-start">
+      {/* The left column (Operational, Metadata) takes about a quarter of the width, between 300 and
+          440 px, so that the two charts do not get more room than they need. */}
+      <div className="grid grid-cols-1 xl:grid-cols-[clamp(300px,28%,440px)_minmax(0,1fr)] gap-3 mt-3 items-start">
         {/* LEFT COLUMN: OPERATIONAL AND METADATA */}
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-3 min-w-0">
           {/* OPERATIONAL */}
