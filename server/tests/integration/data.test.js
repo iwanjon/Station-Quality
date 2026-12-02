@@ -121,7 +121,9 @@ describe('station data', () => {
 
   describe('upstream relays', () => {
     test('SLMON, QC data and latency detail', async () => {
-      assert.deepEqual((await app.anonymous.get('/api/dashboard/slmon/laststatus')).body, SLMON_FEED);
+      const slmon = (await app.anonymous.get('/api/dashboard/slmon/laststatus')).body;
+      assert.deepEqual(slmon.features, SLMON_FEED.features);
+      assert.equal(slmon.stale, false); // see slmon.test.js for the caching rules
       assert.equal((await app.anonymous.get('/api/qc/public/summary/2026-01-01')).status, 200);
       for (const url of ['/api/qc/summary/2026-01-01', '/api/qc/summary/2026-01-01/AAI', '/api/qc/summary/7days/AAI',
         '/api/qc/data/detail/AAI/2026-01-01', '/api/qc/data/detail/7days/AAI', '/api/qc/site/detail/AAI',

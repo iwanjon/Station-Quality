@@ -25,7 +25,7 @@ export const SLMON_FEED = { type: 'FeatureCollection', features: [feature('AAI',
  * Set `override` to `(req, url) => [status, body] | undefined` to change an answer in one test.
  */
 export async function startUpstream() {
-  const fake = { requests: [], override: null };
+  const fake = { requests: [], override: null, delay: 0 }; // `delay`: milliseconds before every answer
 
   const answer = (req, url) => {
     const path = url.pathname;
@@ -51,8 +51,12 @@ export async function startUpstream() {
     const url = new URL(req.url, 'http://upstream');
     fake.requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
     const [status, body, type = 'application/json'] = fake.override?.(req, url) ?? answer(req, url);
-    res.writeHead(status, { 'content-type': type });
-    res.end(body === undefined ? '' : Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    const respond = () => {
+      res.writeHead(status, { 'content-type': type });
+      res.end(body === undefined ? '' : Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    };
+    if (fake.delay) setTimeout(respond, fake.delay);
+    else respond();
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 

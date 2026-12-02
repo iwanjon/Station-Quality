@@ -68,6 +68,15 @@ describe('scripts', () => {
       assert.equal(rows[0].time_from_api.getTime(), Date.parse('2026-01-02T03:04:05Z'));
       assert.ok(rows[0].recorded_at);
     });
+
+    test('does not store a stale feed (an old copy served because SLMON failed)', async () => {
+      const { runLatencyTask } = await import('../../scripts/fetchLatencyHistory.js');
+      const before = await models.LatencyHistory.count();
+      upstream.override = (req, url) => (url.pathname === '/slmon' ? [200, { features: [{}], stale: true }] : undefined);
+      await assert.rejects(runLatencyTask(), /stale/);
+      upstream.override = null;
+      assert.equal(await models.LatencyHistory.count(), before);
+    });
   });
 
   describe('create-admin', () => {
