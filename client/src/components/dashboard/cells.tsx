@@ -11,16 +11,20 @@ export const SoftBadge = ({ background, color, label, title }: { background: str
   </span>
 );
 
-/** The availability as an amount: a bar filled to the percentage, in the colour of its band, and the number. */
+/**
+ * The availability as an amount: a bar filled to the percentage, in the colour of its band, and the
+ * number. Every row has the same width, so the bars all start at the same place (left) and the
+ * numbers all end at the same place (right), however many digits they have.
+ */
 export const AvailabilityBar = ({ value, color, title }: { value: number; color: string; title?: string }) => (
   <span title={title} className="inline-flex items-center gap-2 text-xs font-semibold tabular-nums">
-    <span className="inline-block h-2 w-14 overflow-hidden rounded bg-gray-200">
+    <span className="inline-block h-2 w-14 shrink-0 overflow-hidden rounded bg-gray-200">
       <span
         className="block h-full"
         style={{ width: `${Math.min(100, Math.max(value, 2))}%`, backgroundColor: color }}
       />
     </span>
-    {value.toFixed(1)}%
+    <span className="inline-block w-12 text-right">{value.toFixed(1)}%</span>
   </span>
 );
 
