@@ -928,6 +928,10 @@ const Dashboard = () => {
             manualGlobalFilter
             initialSorting={[{ id: "kode_stasiun", desc: false }]}
             totalCount={activeStations.length}
+            itemName="stations"
+            pageSizeOptions={[25, 50, 100]}
+            initialPageSize={25}
+            allowShowAll
             searchPlaceholder="Search"
             labels={ENGLISH_TABLE_LABELS}
           />

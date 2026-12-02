@@ -19,6 +19,9 @@ export interface DataTableLabels {
   of: string;
   goToPage: string;
   show: string;
+  all: string;
+  showing: string;
+  filteredFrom: string;
 }
 
 const INDONESIAN_LABELS: DataTableLabels = {
@@ -29,6 +32,9 @@ const INDONESIAN_LABELS: DataTableLabels = {
   of: "dari",
   goToPage: "Ke halaman",
   show: "Tampilkan",
+  all: "Semua",
+  showing: "Menampilkan",
+  filteredFrom: "disaring dari",
 };
 
 export const ENGLISH_TABLE_LABELS: DataTableLabels = {
@@ -39,7 +45,12 @@ export const ENGLISH_TABLE_LABELS: DataTableLabels = {
   of: "of",
   goToPage: "Go to page",
   show: "Show",
+  all: "All",
+  showing: "Showing",
+  filteredFrom: "filtered from",
 };
+
+const DEFAULT_PAGE_SIZES = [5, 10, 20, 50];
 
 export interface DataTableProps<TData> {
   columns: (ColumnDef<TData> & { size?: number })[];
@@ -50,8 +61,19 @@ export interface DataTableProps<TData> {
   searchPlaceholder?: string;
   /** Sorting applied on first render. Default: none. */
   initialSorting?: SortingState;
-  /** When given, shows "Showing X of {totalCount}" above the table. */
+  /**
+   * When given, shows which rows are on screen above the table: "Showing 1-25 of 546", or
+   * "Showing 1-25 of 71 (filtered from 546)" when the table holds fewer rows than {totalCount}.
+   */
   totalCount?: number;
+  /** What a row is, shown after the count (for example "stations"). Only used with totalCount. */
+  itemName?: string;
+  /** Rows per page to choose from. Default: 5, 10, 20, 50. */
+  pageSizeOptions?: number[];
+  /** Rows per page on first render. Default: 10. */
+  initialPageSize?: number;
+  /** Add an "All" choice that shows every row on one page. Default: no. */
+  allowShowAll?: boolean;
   /** Wording of the buttons and messages; pass ENGLISH_TABLE_LABELS for an English page. */
   labels?: Partial<DataTableLabels>;
   /** The page already filters `data` itself: do not filter it again here, only show the search box. */
@@ -113,6 +135,10 @@ function DataTable<TData extends object>({
   searchPlaceholder = "Cari",
   initialSorting,
   totalCount,
+  itemName,
+  pageSizeOptions = DEFAULT_PAGE_SIZES,
+  initialPageSize = 10,
+  allowShowAll = false,
   labels: labelOverrides,
   manualGlobalFilter = false,
 }: DataTableProps<TData>) {
@@ -136,8 +162,13 @@ function DataTable<TData extends object>({
 
   const [pagination, setPagination] = React.useState({
     pageIndex: 0,
-    pageSize: 10,
+    pageSize: initialPageSize,
   });
+  // "All": one page that holds every row, however many there are after filtering.
+  const [showAll, setShowAll] = React.useState(false);
+  const effectivePagination = showAll
+    ? { pageIndex: 0, pageSize: Math.max(data.length, 1) }
+    : pagination;
 
   const [pageInput, setPageInput] = React.useState("");
 
@@ -147,7 +178,7 @@ function DataTable<TData extends object>({
     state: {
       sorting,
       globalFilter: globalFilterValue,
-      pagination,
+      pagination: effectivePagination,
     },
     onSortingChange: setSorting,
     onGlobalFilterChange: setGlobalFilterValue,
@@ -205,13 +236,24 @@ function DataTable<TData extends object>({
         </div>
       )}
 
-      {totalCount !== undefined && (
-        <p className="mb-2 text-sm text-gray-600">
-          Showing{" "}
-          <strong>{table.getFilteredRowModel().rows.length.toLocaleString("en-US")}</strong>{" "}
-          of {totalCount.toLocaleString("en-US")}
-        </p>
-      )}
+      {totalCount !== undefined && (() => {
+        const matching = table.getFilteredRowModel().rows.length;
+        const { pageIndex, pageSize } = table.getState().pagination;
+        const from = matching === 0 ? 0 : pageIndex * pageSize + 1;
+        const to = Math.min(matching, (pageIndex + 1) * pageSize);
+        const n = (value: number) => value.toLocaleString("en-US");
+        return (
+          <p className="mb-2 text-sm text-gray-600">
+            {labels.showing}{" "}
+            <strong>
+              {n(from)}–{n(to)}
+            </strong>{" "}
+            {labels.of} {n(matching)}
+            {itemName ? ` ${itemName}` : ""}
+            {matching !== totalCount && ` (${labels.filteredFrom} ${n(totalCount)})`}
+          </p>
+        );
+      })()}
 
       {/* Single native horizontal scroll viewport for the DataTable */}
       <div
@@ -384,17 +426,27 @@ function DataTable<TData extends object>({
         </div>
 
         <select
-          value={table.getState().pagination.pageSize}
+          value={showAll ? "all" : pagination.pageSize}
           onChange={(e) => {
+            if (e.target.value === "all") {
+              setShowAll(true);
+              return;
+            }
+            setShowAll(false);
             table.setPageSize(Number(e.target.value));
           }}
           className="border border-gray-300 p-1 rounded ml-2"
         >
-          {[5, 10, 20, 50].map((size) => (
+          {pageSizeOptions.map((size) => (
             <option key={size} value={size}>
               {labels.show} {size}
             </option>
           ))}
+          {allowShowAll && (
+            <option value="all">
+              {labels.show} {labels.all} ({data.length.toLocaleString("en-US")})
+            </option>
+          )}
         </select>
       </div>
     </div>
