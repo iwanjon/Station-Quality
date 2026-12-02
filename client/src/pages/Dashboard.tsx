@@ -136,7 +136,6 @@ const Dashboard = () => {
     communication: true,
     seismometer: false,
     lokasi: false,
-    accelerometer: false,
     digitizer_komunikasi: false,
     lintang: false,
     bujur: false,
@@ -303,8 +302,6 @@ const Dashboard = () => {
     { header: "Communication", accessorKey: "communication", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Seismometer (Sensor)", accessorKey: "seismometer", enableSorting: true, cell: (info) => info.getValue() || "-" },
     { header: "Location", accessorKey: "lokasi", enableSorting: true, cell: (info) => info.getValue() },
-    // The database flag (installed / not_installed), not a measurement; see the latency columns for what SLMON reports.
-    { header: "Accelerometer (database flag)", accessorKey: "accelerometer", enableSorting: true, cell: (info) => info.getValue() || "-" },
     { header: "Digitizer", accessorKey: "digitizer_komunikasi", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Latitude", accessorKey: "lintang", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Longitude", accessorKey: "bujur", enableSorting: true, cell: (info) => info.getValue() },
@@ -413,10 +410,7 @@ const Dashboard = () => {
 
         if (!isMounted) return;
 
-        // The Accelerometer column still shows the installed flag (docs/next-fixes.md).
-        const stations = Array.isArray(response.data)
-          ? response.data.map((station) => ({ ...station, accelerometer: station.status_accelerometer }))
-          : [];
+        const stations = Array.isArray(response.data) ? response.data : [];
 
         setStationTableData(stations);
         setRegisteredCount(
@@ -621,7 +615,6 @@ const Dashboard = () => {
         station.upt_penanggung_jawab?.toLowerCase().includes(searchLower) ||
         station.jaringan?.toLowerCase().includes(searchLower) ||
         station.prioritas?.toLowerCase().includes(searchLower) ||
-        station.accelerometer?.toLowerCase().includes(searchLower) ||
         station.seismometer?.toLowerCase().includes(searchLower) ||
         station.communication?.toLowerCase().includes(searchLower) ||
         qcStatusText.includes(searchLower)
@@ -690,7 +683,7 @@ const Dashboard = () => {
       "Seismometer Latency (live)", "Seismometer Last Data (UTC)", "Accelerometer Latency (live)", "Accelerometer Last Data (UTC)",
       `Data Availability (${dataDate})`,
       `Data Quality (${dataDate})`,
-      "Priority", "Communication", "Seismometer Sensor", "Location", "Accelerometer Sensor",
+      "Priority", "Communication", "Seismometer Sensor", "Location",
       "Digitizer", "Latitude", "Longitude"
     ];
 
@@ -712,7 +705,6 @@ const Dashboard = () => {
       station.communication || "",
       station.seismometer || "",
       station.lokasi || "",
-      station.accelerometer || "",
       station.digitizer_komunikasi || "",
       station.lintang || "",
       station.bujur || ""
