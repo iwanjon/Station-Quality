@@ -3,14 +3,15 @@ import dayjs from "dayjs";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { Link } from "react-router-dom";
 import { InfoCard } from "./InfoCard";
+import { STATUS_COLORS } from "../../utilities/statusColors";
 
-const QUALITY_COLORS = ["#16a34a", "#fb923c", "#ef4444", "#a3a3a3"];
+const QUALITY_COLORS = [STATUS_COLORS.green, STATUS_COLORS.orange, STATUS_COLORS.red, STATUS_COLORS.grey];
 
 const QUALITY_LABELS = [
-  { label: "GOOD", color: "#16a34a" },
-  { label: "FAIR", color: "#fb923c" },
-  { label: "POOR", color: "#ef4444" },
-  { label: "NO DATA", color: "#a3a3a3" },
+  { label: "GOOD", color: STATUS_COLORS.green },
+  { label: "FAIR", color: STATUS_COLORS.orange },
+  { label: "POOR", color: STATUS_COLORS.red },
+  { label: "NO DATA", color: STATUS_COLORS.grey },
 ];
 
 export const QualityCard = memo(({

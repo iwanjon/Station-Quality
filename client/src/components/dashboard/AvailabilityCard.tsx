@@ -3,14 +3,21 @@ import dayjs from "dayjs";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { Link } from "react-router-dom";
 import { InfoCard } from "./InfoCard";
+import { AVAILABILITY_CONFIG, NO_DATA_RANGE } from "../../utilities/availability";
 
-const AVAILABILITY_COLOR_MAP: Record<string, string> = {
-  ">97%": "#16a34a",
-  "90-97%": "#facc15",
-  "1-89%": "#fb923c",
-  "0%": "#ef4444",
-  "No Data": "#a3a3a3",
-};
+// Same bands and colours as the availability pages. `key` is what the pie data is named by.
+const AVAILABILITY_LEGEND = [
+  ...AVAILABILITY_CONFIG.ranges.map((range) => ({
+    key: range.key,
+    label: range.shortLabel,
+    color: range.chartColor,
+  })),
+  { key: NO_DATA_RANGE.key, label: NO_DATA_RANGE.shortLabel, color: NO_DATA_RANGE.chartColor },
+];
+
+const AVAILABILITY_COLOR_MAP: Record<string, string> = Object.fromEntries(
+  AVAILABILITY_LEGEND.map((item) => [item.key, item.color])
+);
 
 export const AvailabilityCard = memo(({
   availabilityPieData,
@@ -21,14 +28,6 @@ export const AvailabilityCard = memo(({
   selectedDate: Date;
   isHistoricalLoading: boolean;
 }) => {
-  const legendItems = [
-    { label: ">97%", color: AVAILABILITY_COLOR_MAP[">97%"] },
-    { label: "90-97%", color: AVAILABILITY_COLOR_MAP["90-97%"] },
-    { label: "1-89%", color: AVAILABILITY_COLOR_MAP["1-89%"] },
-    { label: "0%", color: AVAILABILITY_COLOR_MAP["0%"] },
-    { label: "No Data", color: AVAILABILITY_COLOR_MAP["No Data"] },
-  ];
-
   return (
     <InfoCard title="Availability" className="min-h-[340px]">
       <div className="flex flex-1 min-w-0 flex-col w-full">
@@ -66,15 +65,15 @@ export const AvailabilityCard = memo(({
 
           {/* Availability Legend and Counts */}
           <div className="flex flex-col justify-center border-t border-gray-200 pt-2 md:border-t-0 md:border-l md:pt-0 md:pl-3">
-            {legendItems.map((item) => {
+            {AVAILABILITY_LEGEND.map((item) => {
               const count =
                 availabilityPieData.find(
-                  (entry) => entry.name === item.label
+                  (entry) => entry.name === item.key
                 )?.value ?? 0;
 
               return (
                 <div
-                  key={item.label}
+                  key={item.key}
                   className="flex items-center justify-between gap-2 border-b border-gray-100 py-2 last:border-b-0"
                 >
                   <div className="flex min-w-0 items-center gap-2">

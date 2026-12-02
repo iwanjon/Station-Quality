@@ -18,12 +18,12 @@ import ColumnVisibilityDropdown from "../components/shared/ColumnVisibilityDropd
 import { type Stasiun } from "../types/station";
 import { type TableStasiun, type SlmonMap, type SlmonFeatureCollection, type QCSummary, type StackedBarData } from "../components/dashboard/types";
 import { triangleIcon } from "../utilities/mapIcons";
-import { getTriangleColor } from "../utilities/latency";
+import { getTriangleColor, getLatencyBand } from "../utilities/latency";
 import { getStatusTextEn } from "../utilities/qualityLabels";
 import { MapLegend } from "../components/dashboard/MapLegend";
 import { MetadataCard } from "../components/dashboard/MetadataCard";
 import { AvailabilityCard } from "../components/dashboard/AvailabilityCard";
-import { getAvailabilityCategory } from "../components/dashboard/availabilityCategory";
+import { getAvailabilityCategory, AVAILABILITY_CATEGORY_KEYS } from "../components/dashboard/availabilityCategory";
 import { QualityCard } from "../components/dashboard/QualityCard";
 import { getColumnVisibilityOptions } from "../utilities/columnVisibility";
 import { downloadCsv } from "../utilities/download";
@@ -400,13 +400,10 @@ const Dashboard = () => {
   }, [filteredTableData]);
 
   const availabilityPieData = useMemo(() => {
-    const categories = {
-      ">97%": 0,
-      "90-97%": 0,
-      "1-89%": 0,
-      "0%": 0,
-      "No Data": 0,
-    };
+    // Same bands as the availability pages, plus "No Data" (utilities/availability.ts).
+    const categories: Record<string, number> = Object.fromEntries(
+      AVAILABILITY_CATEGORY_KEYS.map((key) => [key, 0])
+    );
 
     filteredTableData.forEach((station) => {
       const records = availabilityData[station.kode_stasiun];
@@ -476,7 +473,7 @@ const Dashboard = () => {
     downloadCsv(csvContent, `dashboard_stasiun_data_${new Date().toISOString().split('T')[0]}.csv`);
   };
 
-  const totalOffSlmon = slmondatamap.filter(s => getTriangleColor(s) === "#222222").length;
+  const totalOffSlmon = slmondatamap.filter(s => getLatencyBand(s).isOff).length;
   const totalOnSlmon = slmondatamap.length - totalOffSlmon;
 
 
