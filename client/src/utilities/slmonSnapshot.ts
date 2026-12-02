@@ -39,6 +39,7 @@ const compact = (feature: SlmonStatus): SlmonStatus => {
     properties: {
       sta: p.sta,
       time: p.time,
+      ch1: p.ch1, ch2: p.ch2, ch3: p.ch3, ch4: p.ch4, ch5: p.ch5, ch6: p.ch6,
       latency1: p.latency1, latency2: p.latency2, latency3: p.latency3,
       latency4: p.latency4, latency5: p.latency5, latency6: p.latency6,
       timech1: p.timech1, timech2: p.timech2, timech3: p.timech3,

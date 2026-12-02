@@ -28,7 +28,16 @@ import {
 import { LatencyStatus } from "../components/dashboard/LatencyStatus";
 import { triangleIcon } from "../utilities/mapIcons";
 import { Link } from "react-router-dom";
-import { getTriangleColor, getLatencyBand, getPrimaryLatency, LATENCY_BANDS, NEGATIVE_LATENCY_NOTE } from "../utilities/latency";
+import {
+  getTriangleColor,
+  getLatencyBand,
+  getPrimaryLatency,
+  LATENCY_BANDS,
+  NEGATIVE_LATENCY_NOTE,
+  SENSOR_CHANNELS,
+  SENSOR_LABELS,
+  type SensorGroup,
+} from "../utilities/latency";
 import { getCommunication } from "../utilities/communication";
 import { findAvailabilityRange, NO_DATA_RANGE } from "../utilities/availability";
 import { STATUS_COLORS, textColorOn } from "../utilities/statusColors";
@@ -43,6 +52,8 @@ import { getColumnVisibilityOptions } from "../utilities/columnVisibility";
 import { downloadCsv } from "../utilities/download";
 import { toCsv } from "../utilities/csv";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
+
+const SENSOR_ORDER = Object.keys(SENSOR_CHANNELS) as SensorGroup[];
 
 const FilterChip = ({ label, onClear }: { label: string; onClear: () => void }) => (
   <span
@@ -92,6 +103,11 @@ const Dashboard = () => {
   // Shared Search State
   const [searchTerm, setSearchTerm] = useState<string>("");
 
+  // Which sensor's latency the map, the legend, the ON/OFF counts and the Latency and Last Data
+  // columns show. The other sensor is available as two more columns (hidden until chosen).
+  const [sensorGroup, setSensorGroup] = useState<SensorGroup>("seismometer");
+  const otherSensor: SensorGroup = sensorGroup === "seismometer" ? "accelerometer" : "seismometer";
+
   // Table filters set by clicking a pie slice or a legend row (a second click clears it).
   const [availabilityFilter, setAvailabilityFilter] = useState<string | null>(null);
   const [qualityFilter, setQualityFilter] = useState<string | null>(null);
@@ -112,6 +128,8 @@ const Dashboard = () => {
     upt_penanggung_jawab: true,
     latency_seconds: true,
     last_data: true,
+    other_latency_seconds: false,
+    other_last_data: false,
     availability_percentage: true,
     quality_percentage: true,
     prioritas: true,
@@ -139,9 +157,9 @@ const Dashboard = () => {
   // The whole cell in the colour of the station's latency band: black text, white on the dark
   // colours (see textColorOn). Data 5 to 30 minutes old is dimmed, and nothing is coloured until
   // data has arrived.
-  const latencyCellStyle = (row: TableStasiun): CSSProperties | undefined => {
+  const bandCellStyle = (latencyKey: string | null | undefined): CSSProperties | undefined => {
     if (slmonFreshness === "loading") return undefined;
-    const band = LATENCY_BANDS.find((b) => b.key === row.latency_key);
+    const band = LATENCY_BANDS.find((b) => b.key === latencyKey);
     const color = band?.color ?? STATUS_COLORS.grey;
     return {
       backgroundColor: color,
@@ -149,6 +167,73 @@ const Dashboard = () => {
       fontWeight: 600,
       opacity: slmonFreshness === "stale" ? 0.5 : 1,
     };
+  };
+
+  // The Latency and Last Data columns of one sensor. `read` picks the sensor's values from a row.
+  const latencyColumns = (
+    secondsKey: "latency_seconds" | "other_latency_seconds",
+    lastDataKey: "last_data" | "other_last_data",
+    sensor: SensorGroup,
+    read: (row: TableStasiun) => {
+      key: string | null | undefined;
+      text: string | undefined;
+      seconds: number | null | undefined;
+      lastData: string | null | undefined;
+    }
+  ): ColumnDef<TableStasiun>[] => {
+    const name = SENSOR_LABELS[sensor];
+    const live = (
+      <>
+        <LiveDot />
+        Live · {name}
+      </>
+    );
+    return [
+      {
+        header: () => <ColumnTitle title={secondsKey === "latency_seconds" ? "Latency" : `${name} Latency`} subtitle={live} />,
+        meta: {
+          label: secondsKey === "latency_seconds" ? "Latency" : `${name} Latency`,
+          cellStyle: (row: TableStasiun) => bandCellStyle(read(row).key),
+        },
+        accessorKey: secondsKey,
+        // OFF and stations missing from the feed sort after every real latency
+        accessorFn: (row) => read(row).seconds ?? Number.MAX_SAFE_INTEGER,
+        enableSorting: true,
+        sortDescFirst: true, // first click: worst first (OFF, then the highest latency)
+        cell: ({ row }) => {
+          // Nothing has arrived yet: say so, instead of claiming there is no data.
+          if (slmonFreshness === "loading") return <span className="text-xs text-gray-400">Loading…</span>;
+          const { key, text } = read(row.original);
+          const band = LATENCY_BANDS.find((b) => b.key === key);
+          if (!band) return NO_DATA_RANGE.shortLabel;
+          return (
+            <span title={band.warning ? NEGATIVE_LATENCY_NOTE : `${name} latency ${band.key}`}>
+              {band.warning ? `⚠ ${text}` : text ?? band.key}
+            </span>
+          );
+        },
+      },
+      {
+        header: () => (
+          <ColumnTitle title={lastDataKey === "last_data" ? "Last Data (UTC)" : `${name} Last Data (UTC)`} subtitle={live} />
+        ),
+        meta: {
+          label: lastDataKey === "last_data" ? "Last Data (UTC)" : `${name} Last Data (UTC)`,
+          cellStyle: (row: TableStasiun) => bandCellStyle(read(row).key),
+        },
+        accessorKey: lastDataKey,
+        // ISO text sorts in time order; unknown sorts as the oldest
+        accessorFn: (row) => read(row).lastData ?? "",
+        enableSorting: true,
+        sortDescFirst: false, // first click: oldest first
+        cell: ({ row }) => {
+          if (slmonFreshness === "loading") return <span className="text-xs text-gray-400">Loading…</span>;
+          const { key, lastData } = read(row.original);
+          if (!key) return NO_DATA_RANGE.shortLabel;
+          return <span className="whitespace-nowrap">{lastData ?? "-"}</span>;
+        },
+      },
+    ];
   };
 
   // The columns that need numbers to sort by (latency, availability, quality) keep a real row
@@ -169,43 +254,21 @@ const Dashboard = () => {
     },
     { header: "Province", accessorKey: "provinsi", enableSorting: true, cell: (info) => info.getValue() },
     { header: "UPT", accessorKey: "upt_penanggung_jawab", enableSorting: true, cell: (info) => info.getValue() },
-    {
-      // Latency and Last Data are live (SLMON, refreshed every 30 s) and colour the whole cell in the
-      // colour of the station's latency band. The two data columns are for the previous day.
-      header: () => <ColumnTitle title="Latency" subtitle={<><LiveDot />Live</>} />,
-      meta: { label: "Latency", cellStyle: latencyCellStyle },
-      accessorKey: "latency_seconds",
-      // OFF and stations missing from the feed sort after every real latency
-      accessorFn: (row) => row.latency_seconds ?? Number.MAX_SAFE_INTEGER,
-      enableSorting: true,
-      sortDescFirst: true, // first click: worst first (OFF, then the highest latency)
-      cell: ({ row }) => {
-        // Nothing has arrived yet: say so, instead of claiming there is no data.
-        if (slmonFreshness === "loading") return <span className="text-xs text-gray-400">Loading…</span>;
-        const { latency_key, latency_text } = row.original;
-        const band = LATENCY_BANDS.find((b) => b.key === latency_key);
-        if (!band) return NO_DATA_RANGE.shortLabel;
-        return (
-          <span title={band.warning ? NEGATIVE_LATENCY_NOTE : `Latency ${band.key}`}>
-            {band.warning ? `⚠ ${latency_text}` : latency_text ?? band.key}
-          </span>
-        );
-      },
-    },
-    {
-      header: () => <ColumnTitle title="Last Data (UTC)" subtitle={<><LiveDot />Live</>} />,
-      meta: { label: "Last Data (UTC)", cellStyle: latencyCellStyle },
-      accessorKey: "last_data",
-      // ISO text sorts in time order; unknown sorts as the oldest
-      accessorFn: (row) => row.last_data ?? "",
-      enableSorting: true,
-      sortDescFirst: false, // first click: oldest first
-      cell: ({ row }) => {
-        if (slmonFreshness === "loading") return <span className="text-xs text-gray-400">Loading…</span>;
-        if (!row.original.latency_key) return NO_DATA_RANGE.shortLabel;
-        return <span className="whitespace-nowrap">{row.original.last_data ?? "-"}</span>;
-      },
-    },
+    // Latency and Last Data are live (SLMON, refreshed every 30 s) and colour the whole cell in the
+    // colour of the station's latency band. The two data columns are for the previous day.
+    // The first pair follows the selected sensor; the second pair (hidden until chosen) is the other one.
+    ...latencyColumns("latency_seconds", "last_data", sensorGroup, (row) => ({
+      key: row.latency_key,
+      text: row.latency_text,
+      seconds: row.latency_seconds,
+      lastData: row.last_data,
+    })),
+    ...latencyColumns("other_latency_seconds", "other_last_data", otherSensor, (row) => ({
+      key: row.other_latency_key,
+      text: row.other_latency_text,
+      seconds: row.other_latency_seconds,
+      lastData: row.other_last_data,
+    })),
     {
       header: () => <ColumnTitle title="Data Availability" subtitle={dataDateLabel} />,
       meta: { label: "Data Availability" },
@@ -240,7 +303,8 @@ const Dashboard = () => {
     { header: "Communication", accessorKey: "communication", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Seismometer (Sensor)", accessorKey: "seismometer", enableSorting: true, cell: (info) => info.getValue() || "-" },
     { header: "Location", accessorKey: "lokasi", enableSorting: true, cell: (info) => info.getValue() },
-    { header: "Accelerometer (Sensor)", accessorKey: "accelerometer", enableSorting: true, cell: (info) => info.getValue() || "-" },
+    // The database flag (installed / not_installed), not a measurement; see the latency columns for what SLMON reports.
+    { header: "Accelerometer (database flag)", accessorKey: "accelerometer", enableSorting: true, cell: (info) => info.getValue() || "-" },
     { header: "Digitizer", accessorKey: "digitizer_komunikasi", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Latitude", accessorKey: "lintang", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Longitude", accessorKey: "bujur", enableSorting: true, cell: (info) => info.getValue() },
@@ -474,11 +538,21 @@ const Dashboard = () => {
           station.properties.timech6,
         ].map((time) => time ?? "");
 
+        const channelNames = [
+          station.properties.ch1,
+          station.properties.ch2,
+          station.properties.ch3,
+          station.properties.ch4,
+          station.properties.ch5,
+          station.properties.ch6,
+        ].map((name) => name ?? "");
+
         return {
           ...station,
           code,
           latencyStrings,
           lastDataStrings,
+          channelNames,
           quality_percentage: qc?.quality_percentage ?? null,
           result: qc?.result ?? null,
           site_quality: qc?.site_quality ?? null,
@@ -510,7 +584,8 @@ const Dashboard = () => {
 
       // Latency older than 30 minutes is unknown, not a value to show.
       const slmon = slmonFreshness === "unknown" ? undefined : slmonByCode.get(code);
-      const latency = slmon ? getPrimaryLatency(slmon) : null;
+      const latency = slmon ? getPrimaryLatency(slmon, sensorGroup) : null;
+      const other = slmon ? getPrimaryLatency(slmon, otherSensor) : null;
 
       return {
         ...station,
@@ -523,10 +598,14 @@ const Dashboard = () => {
         latency_text: latency?.text ?? "-",
         latency_key: latency?.band.key ?? null,
         last_data: latency?.lastData ?? null,
+        other_latency_seconds: other?.seconds ?? null,
+        other_latency_text: other?.text ?? "-",
+        other_latency_key: other?.band.key ?? null,
+        other_last_data: other?.lastData ?? null,
         communication: getCommunication(station.digitizer_komunikasi),
       };
     });
-  }, [activeStations, historicalQCDict, availabilityData, slmonByCode, slmonFreshness]);
+  }, [activeStations, historicalQCDict, availabilityData, slmonByCode, slmonFreshness, sensorGroup, otherSensor]);
 
   const filteredTableData = useMemo(() => {
     if (!searchTerm) return augmentedTableData;
@@ -607,7 +686,9 @@ const Dashboard = () => {
     // The rows currently listed (search and clicked filters applied), with every column.
     const dataDate = dayjs(selectedDate).format("YYYY-MM-DD");
     const headers = [
-      "Station Code", "Province", "UPT", "Latency (live)", "Last Data (UTC, live)", `Data Availability (${dataDate})`,
+      "Station Code", "Province", "UPT",
+      "Seismometer Latency (live)", "Seismometer Last Data (UTC)", "Accelerometer Latency (live)", "Accelerometer Last Data (UTC)",
+      `Data Availability (${dataDate})`,
       `Data Quality (${dataDate})`,
       "Priority", "Communication", "Seismometer Sensor", "Location", "Accelerometer Sensor",
       "Digitizer", "Latitude", "Longitude"
@@ -617,8 +698,14 @@ const Dashboard = () => {
       station.kode_stasiun || "",
       station.provinsi || "",
       station.upt_penanggung_jawab || "",
-      station.latency_key ? station.latency_text ?? "" : "No Data",
-      station.latency_key ? station.last_data ?? "" : "No Data",
+      ...(["seismometer", "accelerometer"] as SensorGroup[]).flatMap((group) => {
+        // The row holds the selected sensor and the other one
+        const selected = group === sensorGroup;
+        const key = selected ? station.latency_key : station.other_latency_key;
+        const text = selected ? station.latency_text : station.other_latency_text;
+        const lastData = selected ? station.last_data : station.other_last_data;
+        return [key ? text ?? "" : "No Data", key ? lastData ?? "" : "No Data"];
+      }),
       station.availability_percentage !== null && station.availability_percentage !== undefined ? `${station.availability_percentage.toFixed(1)}%` : "No Data",
       station.quality_key ?? NO_QUALITY_DATA,
       station.prioritas || "",
@@ -636,7 +723,7 @@ const Dashboard = () => {
     downloadCsv(csvContent, `dashboard_stasiun_data_${new Date().toISOString().split('T')[0]}.csv`);
   };
 
-  const totalOffSlmon = slmondatamap.filter(s => getLatencyBand(s).isOff).length;
+  const totalOffSlmon = slmondatamap.filter(s => getLatencyBand(s, sensorGroup).isOff).length;
   const totalOnSlmon = slmondatamap.length - totalOffSlmon;
   // Nothing yet shows "...", data older than 30 minutes shows "–" (unknown), never a wrong number.
   const slmonCount = (count: number) =>
@@ -645,7 +732,28 @@ const Dashboard = () => {
 
   return (
     <MainLayout>
-      <h1 className="text-left text-2xl font-bold mt-0 mb-2 ml-1">Dashboard</h1>
+      <div className="mb-2 ml-1 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-left text-2xl font-bold">Dashboard</h1>
+        {/* Which sensor's latency the map, the legend, ON/OFF and the Latency columns show */}
+        <div className="flex items-center gap-2 text-sm">
+          <span className="text-gray-600">Latency of</span>
+          <div role="group" aria-label="Sensor of the latency" className="inline-flex overflow-hidden rounded-md border border-gray-300">
+            {SENSOR_ORDER.map((group) => (
+              <button
+                type="button"
+                key={group}
+                aria-pressed={sensorGroup === group}
+                onClick={() => setSensorGroup(group)}
+                className={`px-3 py-1 font-medium ${
+                  sensorGroup === group ? "bg-blue-600 text-white" : "bg-white text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                {SENSOR_LABELS[group]}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
       {/* --- FULL-WIDTH MAP --- */}
       <div className="w-full">
         <div className="bg-white rounded-lg shadow p-2 h-[55vh] min-h-[420px] lg:h-[min(62vh,640px)] relative">
@@ -665,24 +773,22 @@ const Dashboard = () => {
               <Marker
                 key={idx}
                 position={[Number(s.geometry.coordinates[1]), Number(s.geometry.coordinates[0])]}
-                icon={triangleIcon(slmonFreshness === "unknown" ? STATUS_COLORS.grey : getTriangleColor(s))}
+                icon={triangleIcon(slmonFreshness === "unknown" ? STATUS_COLORS.grey : getTriangleColor(s, sensorGroup))}
                 opacity={slmonFreshness === "stale" ? 0.5 : 1}
               >
                 <Popup>
+                  {/* The map is about latency: every channel of both sensors, the shown sensor in bold. */}
                   <b>Station: {s.code}</b>
-                  <br />
-                  Data Quality: {getQualityKey(s.result)}
-                  <br />
-                  {s.latencyStrings && s.latencyStrings.length > 0 ? (
-                    <span>Latencies: {s.latencyStrings.join(", ")}</span>
-                  ) : (
-                    <span>Latency: No Data</span>
-                  )}
-                  {getLatencyBand(s).warning && (
-                    <>
-                      <br />
-                      <span>⚠ {NEGATIVE_LATENCY_NOTE}</span>
-                    </>
+                  {SENSOR_ORDER.map((group) => (
+                    <div key={group} style={{ fontWeight: group === sensorGroup ? 700 : 400 }}>
+                      {SENSOR_LABELS[group]}:{" "}
+                      {SENSOR_CHANNELS[group]
+                        .map((i) => `${s.channelNames?.[i] || `ch${i + 1}`} ${s.latencyStrings[i] ?? "N/A"}`)
+                        .join(" · ")}
+                    </div>
+                  ))}
+                  {getLatencyBand(s, sensorGroup).warning && (
+                    <div>⚠ {NEGATIVE_LATENCY_NOTE}</div>
                   )}
                 </Popup>
               </Marker>
@@ -691,6 +797,7 @@ const Dashboard = () => {
           <LatencyStatus freshness={slmonFreshness} failing={slmonFailing} fetchedAt={slmonFetchedAt} />
           <MapLegend
             stationData={filteredMapData}
+            sensor={sensorGroup}
             dimmed={slmonFreshness !== "fresh"}
             totalStationCount={filteredMapData.length}
             selected={latencyFilter}
@@ -731,7 +838,7 @@ const Dashboard = () => {
             </div>
 
             <p className="mt-2 text-[10px] leading-4 text-gray-500">
-              Current SLMON status, not the status of a past date.
+              {SENSOR_LABELS[sensorGroup]} · current SLMON status, not the status of a past date.
             </p>
           </div>
 

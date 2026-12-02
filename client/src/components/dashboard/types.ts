@@ -15,6 +15,14 @@ export interface TableStasiun extends Stasiun {
   latency_key?: string | null;
   /** Time of the last data (UTC, "YYYY-MM-DD HH:mm:ss") of the channel that gives the latency. */
   last_data?: string | null;
+  /**
+   * The same four values for the other sensor (the accelerometer while the seismometer is selected,
+   * and the other way round), for the optional "other sensor" columns.
+   */
+  other_latency_seconds?: number | null;
+  other_latency_text?: string;
+  other_latency_key?: string | null;
+  other_last_data?: string | null;
   /** GSM, Idirect, ... taken from `digitizer_komunikasi` (utilities/communication.ts). */
   communication?: string;
 }
@@ -29,6 +37,13 @@ export interface SlmonStatus {
     sta: string;
     /** When SLMON last polled (the same for every station). */
     time?: string;
+    /** Channel names (SHZ, HNZ, ...): channels 1 to 3 are the seismometer, 4 to 6 the accelerometer. */
+    ch1?: string;
+    ch2?: string;
+    ch3?: string;
+    ch4?: string;
+    ch5?: string;
+    ch6?: string;
     /** Time of the last data of each channel, in UTC. */
     timech1?: string;
     timech2?: string;
@@ -72,6 +87,8 @@ export interface QCSummaryBase {
   latencyStrings: string[];
   /** Time of the last data of channels 1 to 6 (UTC), same order as `latencyStrings`; "" when unknown. */
   lastDataStrings?: string[];
+  /** Names of channels 1 to 6 (SHZ, ..., HNZ, ...), same order; "" when unknown. */
+  channelNames?: string[];
 }
 
 export interface QCSummary extends QCSummaryBase{

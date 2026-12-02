@@ -38,22 +38,44 @@ export type LatencyBand = (typeof LATENCY_BANDS)[number];
 const OFF_BAND = LATENCY_BANDS[LATENCY_BANDS.length - 1];
 
 /**
- * The latency of a station: its lowest valid value among the first three, as seconds and as the
- * text SLMON sent. OFF (no seconds) when the first value is NA or none is valid.
+ * The two sensors of a station and the feed channels of each (0-based: channel 1 is index 0):
+ * the seismometer is channels 1 to 3 (SHZ/SHN/SHE on most stations), the accelerometer 4 to 6
+ * (HNZ/HNN/HNE).
+ */
+export const SENSOR_CHANNELS = {
+  seismometer: [0, 1, 2],
+  accelerometer: [3, 4, 5],
+} as const;
+
+export type SensorGroup = keyof typeof SENSOR_CHANNELS;
+
+export const SENSOR_LABELS: Record<SensorGroup, string> = {
+  seismometer: "Seismometer",
+  accelerometer: "Accelerometer",
+};
+
+type LatencyInput = { latencyStrings: string[]; lastDataStrings?: string[] };
+
+/**
+ * The latency of a station for one sensor: the lowest valid value among its three channels, as
+ * seconds and as the text SLMON sent. OFF (no seconds) when the sensor's first channel is NA or
+ * none of its channels is valid.
  */
 export const getPrimaryLatency = (
-  input: { latencyStrings: string[]; lastDataStrings?: string[] }
+  input: LatencyInput,
+  sensor: SensorGroup = "seismometer"
 ): { seconds: number | null; text: string; band: LatencyBand; lastData: string | null } => {
+  const channels: readonly number[] = SENSOR_CHANNELS[sensor];
   /** The time (UTC, to the second) of the last data of channel `i`; the feed adds fractions of a second. */
   const lastDataOf = (i: number) => input.lastDataStrings?.[i]?.slice(0, 19) || null;
 
-  const valid = [0, 1, 2]
+  const valid = channels
     .map((i) => ({ seconds: parseLatencyToSeconds(input.latencyStrings[i]), text: input.latencyStrings[i], index: i }))
     .filter((v): v is { seconds: number; text: string; index: number } => v.seconds !== null);
 
-  if (input.latencyStrings[0]?.toUpperCase() === "NA" || valid.length === 0) {
-    // OFF: the newest last-data time of the three channels, if there is one.
-    const newest = [0, 1, 2].map(lastDataOf).filter((t): t is string => t !== null).sort().at(-1) ?? null;
+  if (input.latencyStrings[channels[0]]?.toUpperCase() === "NA" || valid.length === 0) {
+    // OFF: the newest last-data time of the sensor's channels, if there is one.
+    const newest = channels.map(lastDataOf).filter((t): t is string => t !== null).sort().at(-1) ?? null;
     return { seconds: null, text: "OFF", band: OFF_BAND, lastData: newest };
   }
 
@@ -62,9 +84,9 @@ export const getPrimaryLatency = (
   return { seconds: lowest.seconds, text: lowest.text, band, lastData: lastDataOf(lowest.index) };
 };
 
-/** Band of a station (see getPrimaryLatency). */
-export const getLatencyBand = (input: { latencyStrings: string[]; lastDataStrings?: string[] }): LatencyBand =>
-  getPrimaryLatency(input).band;
+/** Band of a station for one sensor (see getPrimaryLatency). */
+export const getLatencyBand = (input: LatencyInput, sensor: SensorGroup = "seismometer"): LatencyBand =>
+  getPrimaryLatency(input, sensor).band;
 
-export const getTriangleColor = <T extends { latencyStrings: string[] }>(input: T): string =>
-  getLatencyBand(input).color;
+export const getTriangleColor = (input: LatencyInput, sensor: SensorGroup = "seismometer"): string =>
+  getLatencyBand(input, sensor).color;

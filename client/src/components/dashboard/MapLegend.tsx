@@ -1,5 +1,11 @@
 import { type QCSummaryBase } from "./types";
-import { LATENCY_BANDS, NEGATIVE_LATENCY_NOTE, getLatencyBand } from "../../utilities/latency";
+import {
+  LATENCY_BANDS,
+  NEGATIVE_LATENCY_NOTE,
+  SENSOR_LABELS,
+  getLatencyBand,
+  type SensorGroup,
+} from "../../utilities/latency";
 
 export const MapLegend = ({
   stationData,
@@ -7,9 +13,12 @@ export const MapLegend = ({
   selected,
   onSelect,
   dimmed = false,
+  sensor = "seismometer",
 }: {
   stationData: QCSummaryBase[];
   totalStationCount: number;
+  /** Which sensor's latency is counted. */
+  sensor?: SensorGroup;
   /** The data is old or not there yet: show the legend faded. */
   dimmed?: boolean;
   /** Latency band the table is filtered by, if any. */
@@ -20,7 +29,7 @@ export const MapLegend = ({
   // Same bands and colours as the map triangles (utilities/latency.ts).
   const counts: Record<string, number> = Object.fromEntries(LATENCY_BANDS.map((band) => [band.key, 0]));
   stationData.forEach((s) => {
-    counts[getLatencyBand(s).key]++;
+    counts[getLatencyBand(s, sensor).key]++;
   });
 
   const summary = LATENCY_BANDS.map((band) => ({
@@ -38,7 +47,10 @@ export const MapLegend = ({
       className={`absolute bottom-3 left-3 bg-white/70 p-2 rounded-lg shadow w-44 z-[10] ${dimmed ? "opacity-60" : ""}`}
       style={{ fontSize: "11px" }}
     >
-      <div className="font-semibold text-gray-800 mb-0.5" style={{ fontSize: "12px" }}>Latency Summary</div>
+      <div className="font-semibold text-gray-800 mb-0.5" style={{ fontSize: "12px" }}>
+        Latency Summary
+        <span className="block text-[10px] font-normal text-gray-600">{SENSOR_LABELS[sensor]}</span>
+      </div>
       <div className="mb-1 text-[10px]">
         <span className="font-bold">Total:</span> {totalStationCount}
       </div>
