@@ -78,11 +78,11 @@ These work on the branch `feature/server-orm` and protect nothing until deployed
 
 Noted on 2026-11-29, to fix later. Counts are for the 546 active stations on that day. The
 Seismometer column now shows "name - model" from the active `SHZ` or `BHZ` channel (490 stations);
-everything below is open.
+everything below except D1 is open.
 
 | # | Problem | How to fix | Effort |
 |---|---|---|---|
-| D1 | The Dashboard **Accelerometer** column shows the installed flag, not the sensor | In `client/src/pages/Dashboard.tsx` stop replacing `accelerometer` with `status_accelerometer`; label it like the seismometer (`server/utils/sensorLabel.js`) | Small |
+| D1 | Fixed in the code on `feature/dashboard-health-table`, not deployed: the Dashboard **Accelerometer** column showed the installed flag, not the sensor | The column was removed; the Dashboard shows the accelerometer's latency instead | Done |
 | D2 | Accelerometer names on the Station Map can be internal IDs (`Sensor/2018...`, 43 stations) | Use `sensorLabel.js` for the accelerometer too | Small |
 | D3 | `HHZ` is ignored: CASI, KDI, KSI, MBJI, MMSI, PPJI, SASI, SSSI and TPI show `-`. KAPI has no history at all | Add `hhz` in `activeSeismometers` (`server/services/stationQuery.service.js`) | Small |
 | D4 | 46 seismometers show `Unknown` (for example BATI, SIJI, JAY, LEM): the stored data names no instrument, and the samples checked on the inventory server say `Unavailable` | Correct the metadata at its source, then reload the history | Depends on the data |
