@@ -9,46 +9,7 @@ import {
   type SortingState,
   type ColumnDef,
 } from "@tanstack/react-table";
-
-/** The fixed wording of the table. The default is Indonesian, as on the other pages. */
-export interface DataTableLabels {
-  noData: string;
-  previous: string;
-  next: string;
-  page: string;
-  of: string;
-  goToPage: string;
-  show: string;
-  all: string;
-  showing: string;
-  filteredFrom: string;
-}
-
-const INDONESIAN_LABELS: DataTableLabels = {
-  noData: "Tidak ada data tersedia",
-  previous: "Sebelumnya",
-  next: "Selanjutnya",
-  page: "Halaman",
-  of: "dari",
-  goToPage: "Ke halaman",
-  show: "Tampilkan",
-  all: "Semua",
-  showing: "Menampilkan",
-  filteredFrom: "disaring dari",
-};
-
-export const ENGLISH_TABLE_LABELS: DataTableLabels = {
-  noData: "No data available",
-  previous: "Previous",
-  next: "Next",
-  page: "Page",
-  of: "of",
-  goToPage: "Go to page",
-  show: "Show",
-  all: "All",
-  showing: "Showing",
-  filteredFrom: "filtered from",
-};
+import { INDONESIAN_TABLE_LABELS, type DataTableLabels } from "./dataTableLabels";
 
 const DEFAULT_PAGE_SIZES = [5, 10, 20, 50];
 
@@ -74,10 +35,16 @@ export interface DataTableProps<TData> {
   initialPageSize?: number;
   /** Add an "All" choice that shows every row on one page. Default: no. */
   allowShowAll?: boolean;
-  /** Wording of the buttons and messages; pass ENGLISH_TABLE_LABELS for an English page. */
+  /** Wording of the buttons and messages; pass ENGLISH_TABLE_LABELS (dataTableLabels.ts) for an English page. */
   labels?: Partial<DataTableLabels>;
   /** The page already filters `data` itself: do not filter it again here, only show the search box. */
   manualGlobalFilter?: boolean;
+  /**
+   * For `data` that is refreshed while the user reads it. By default any new `data` goes back to
+   * page 1. When this is given, the page is kept, and goes back to 1 only when this value or the
+   * sorting changes: pass the search and filters as one string. Use it with manualGlobalFilter.
+   */
+  pageResetKey?: string;
 }
 
 // Komponen icon sorting dengan SVG dan Tailwind
@@ -141,8 +108,9 @@ function DataTable<TData extends object>({
   allowShowAll = false,
   labels: labelOverrides,
   manualGlobalFilter = false,
+  pageResetKey,
 }: DataTableProps<TData>) {
-  const labels = { ...INDONESIAN_LABELS, ...labelOverrides };
+  const labels = { ...INDONESIAN_TABLE_LABELS, ...labelOverrides };
   const [sorting, setSorting] = React.useState<SortingState>(initialSorting ?? []);
 
   // Gunakan state internal hanya jika prop tidak diberikan
@@ -164,6 +132,20 @@ function DataTable<TData extends object>({
     pageIndex: 0,
     pageSize: initialPageSize,
   });
+  const goToFirstPage = () => setPagination((current) => ({ ...current, pageIndex: 0 }));
+
+  // With a pageResetKey the table does not reset the page itself (see autoResetPageIndex below).
+  const keepPage = pageResetKey !== undefined;
+  const [lastResetKey, setLastResetKey] = React.useState(pageResetKey);
+  const lastPageIndex = Math.max(Math.ceil(data.length / pagination.pageSize) - 1, 0);
+  if (pageResetKey !== lastResetKey) {
+    setLastResetKey(pageResetKey);
+    goToFirstPage();
+  } else if (keepPage && pagination.pageIndex > lastPageIndex) {
+    // A refresh left fewer rows: show the last page instead of an empty one.
+    setPagination({ ...pagination, pageIndex: lastPageIndex });
+  }
+
   // "All": one page that holds every row, however many there are after filtering.
   const [showAll, setShowAll] = React.useState(false);
   const effectivePagination = showAll
@@ -180,9 +162,13 @@ function DataTable<TData extends object>({
       globalFilter: globalFilterValue,
       pagination: effectivePagination,
     },
-    onSortingChange: setSorting,
+    onSortingChange: (updater) => {
+      setSorting(updater);
+      if (keepPage) goToFirstPage();
+    },
     onGlobalFilterChange: setGlobalFilterValue,
     onPaginationChange: setPagination,
+    autoResetPageIndex: !keepPage,
     manualFiltering: manualGlobalFilter,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),

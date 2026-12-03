@@ -11,7 +11,8 @@ import "leaflet/dist/leaflet.css";
 import axiosServer from "../utilities/AxiosServer";
 import dayjs from "dayjs";
 import "react-datepicker/dist/react-datepicker.css";
-import DataTable, { ENGLISH_TABLE_LABELS } from "../components/DataTable";
+import DataTable from "../components/DataTable";
+import { ENGLISH_TABLE_LABELS } from "../components/dataTableLabels";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download } from "lucide-react";
 import ColumnVisibilityDropdown from "../components/shared/ColumnVisibilityDropdown";
@@ -928,6 +929,8 @@ const Dashboard = () => {
             globalFilter={searchTerm}
             setGlobalFilter={setSearchTerm}
             manualGlobalFilter
+            // Keep the page when the latency is refreshed (every 30 s)
+            pageResetKey={JSON.stringify([searchTerm, availabilityFilter, qualityFilter, latencyFilter, sensorGroup])}
             initialSorting={[{ id: "kode_stasiun", desc: false }]}
             totalCount={activeStations.length}
             itemName="stations"
