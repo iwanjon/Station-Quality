@@ -52,6 +52,9 @@ export async function runLatencyTask() {
 
   try {
     const response = await axios.get(LATENCY_SOURCE_URL);
+    // A stale answer is an old copy served because SLMON failed: storing it would record old
+    // latencies as new. Treat it as a failure so that the scheduler retries.
+    if (response.data?.stale) throw new Error('The SLMON feed is stale (SLMON could not be reached)');
     const features = response.data?.features;
     if (!features || features.length === 0) {
       console.log('🟡 Tidak ada data latensi yang ditemukan dari API.');
