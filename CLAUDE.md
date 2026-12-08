@@ -308,8 +308,14 @@ is an administrator. Per-UPT station filtering does not exist.
 
 **Caching.** Redis is optional; without it requests go upstream. All access goes through
 `utils/cacheHelper.js`, except the TTL-aware logic in `fetchQCSummary`. The QC controller caches on
-top of the service cache under different key names. TTLs: SLMON 60s, availability 30min, QC and
+top of the service cache under different key names. TTLs: availability 30min, QC and
 latency 1h, site detail 24h. Station edits do not invalidate keys.
+
+The SLMON last status does not use Redis: `services/externalApi.js` keeps the last good copy in the
+process. It is reused for 30s, and simultaneous visitors share one upstream request. When SLMON
+fails, the old copy is served with status 200, `stale: true` and `age_seconds`; it is a 500 only if
+there has never been a good copy. Never store a `stale` answer as new data (the latency scheduler
+refuses it).
 
 **Uploads.** Photos go to `public/uploads/`; paths are stored comma-separated in
 `stasiun.photo_shelter`. Documents (10 MB, extension + MIME allowlist) go to `storage/documents/`

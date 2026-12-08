@@ -8,7 +8,6 @@ import { cached, readCache } from '../utils/cacheHelper.js';
 const HOUR = 3600;
 const DAY = 86400;
 const DEFAULT_CACHE_TTL = HOUR;
-const SLMON_CACHE_TTL = 60;
 
 /** Joins values into URL path segments, so that none of them can add path or query parts. */
 export const toPath = (...segments) => segments.map(encodeURIComponent).join('/');
@@ -89,10 +88,58 @@ export async function fetchQCSummary(date, customTtl) {
   });
 }
 
-export const fetchSLMONLastStatus = () =>
-  cached('slmon:laststatus', SLMON_CACHE_TTL, () =>
-    fetchBody('SLMON last status', () =>
-      axios.get(SLMON_URL, { headers: { Accept: 'application/json' }, timeout: 10000 })));
+// --- SLMON last status ---
+//
+// The feed is large (about 750 KB) and slow (6 to 10 seconds), and it sometimes fails. So the last
+// good copy is kept in this process (no Redis needed) and:
+//  - a copy younger than SLMON_FRESH_MS is served as it is, without asking SLMON again;
+//  - visitors who arrive while a request is running share it instead of starting their own;
+//  - when SLMON fails, the last good copy is served with `stale: true` instead of an error. The
+//    dashboard shows how old it is. Only when there has never been a good copy is it an error.
+// The answer is the feed plus `stale` and `age_seconds` (how old the copy is).
+const SLMON_FRESH_MS = 30_000;
+const SLMON_TIMEOUT_MS = 20_000;
+
+let slmonCopy = null; // { body, fetchedAt } of the last good answer
+let slmonRequest = null; // the request in progress, if any
+let slmonClock = () => Date.now();
+
+/** For tests: forget the copy, and optionally replace the clock. */
+export const resetSlmonCache = (clock = () => Date.now()) => {
+  slmonCopy = null;
+  slmonRequest = null;
+  slmonClock = clock;
+};
+
+const slmonAnswer = (stale) => ({
+  ...slmonCopy.body,
+  stale,
+  age_seconds: Math.round((slmonClock() - slmonCopy.fetchedAt) / 1000),
+});
+
+const refreshSlmon = () => {
+  slmonRequest ??= fetchBody('SLMON last status', () =>
+    axios.get(SLMON_URL, { headers: { Accept: 'application/json' }, timeout: SLMON_TIMEOUT_MS }))
+    .then((body) => {
+      if (!Array.isArray(body?.features)) throw new Error('SLMON answered without a list of features');
+      slmonCopy = { body, fetchedAt: slmonClock() };
+    })
+    .finally(() => {
+      slmonRequest = null;
+    });
+  return slmonRequest;
+};
+
+export async function fetchSLMONLastStatus() {
+  if (slmonCopy && slmonClock() - slmonCopy.fetchedAt < SLMON_FRESH_MS) return slmonAnswer(false);
+  try {
+    await refreshSlmon();
+    return slmonAnswer(false);
+  } catch (err) {
+    if (slmonCopy) return slmonAnswer(true);
+    throw err;
+  }
+}
 
 const fetchImage = (kind, date, code, channel) =>
   apiGet(`/qc/data/${kind}/${toPath(date, code, channel)}`, { responseType: 'stream' });

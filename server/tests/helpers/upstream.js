@@ -26,7 +26,7 @@ export const SLMON_FEED = { type: 'FeatureCollection', features: [feature('AAI',
  * an override returning 'hang' never answers.
  */
 export async function startUpstream() {
-  const fake = { requests: [], override: null };
+  const fake = { requests: [], override: null, delay: 0 }; // `delay`: milliseconds before every answer
 
   const answer = (req, url) => {
     const path = url.pathname;
@@ -54,8 +54,12 @@ export async function startUpstream() {
     const reply = fake.override?.(req, url) ?? answer(req, url);
     if (reply === 'hang') return;
     const [status, body, type = 'application/json'] = reply;
-    res.writeHead(status, { 'content-type': type });
-    res.end(body === undefined ? '' : Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    const respond = () => {
+      res.writeHead(status, { 'content-type': type });
+      res.end(body === undefined ? '' : Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    };
+    if (fake.delay) setTimeout(respond, fake.delay);
+    else respond();
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
