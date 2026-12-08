@@ -48,6 +48,7 @@ class StasiunHistory(Base):
     stasiun_id = Column(Integer, ForeignKey("stasiun.stasiun_id", ondelete="SET NULL") )
     status = Column(Boolean, default=False)
     channel = Column(String(10))
+    location_code = Column(String(8))  # FDSN location code, "" when none
     sensor_name = Column(Text)
     digitizer_name = Column(Text)
     total_gain = Column(Integer)
@@ -84,6 +85,8 @@ class Stasiun(Base):
     
     accelerometer = Column(String(20))
     digitizer_komunikasi = Column(String(255))
+    sensor_broadband = Column(String(255))      # from the SLMON file
+    sensor_accelerometer = Column(String(255))  # from the SLMON file
     tipe_shelter = Column(String(10))
     lokasi_shelter = Column(String(30))
     penjaga_shelter = Column(String(10))

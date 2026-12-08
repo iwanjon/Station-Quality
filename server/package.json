@@ -1,22 +1,30 @@
 {
   "name": "server",
   "version": "1.0.0",
-  "description": "",
+  "description": "Station Quality Control API",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js",
-    "migrate": "node scripts/migrate.js",
-    "migrate:reset": "node scripts/migrate.js --reset",
-    "migrate:status": "node scripts/migrate.js --status",
-    "seed": "node scripts/seed.js",
-    "seed:force": "node scripts/seed.js --force",
+    "dev": "node --watch server.js",
+    "debug": "node --inspect --watch server.js",
+    "test": "node --test --test-concurrency=1 --test-force-exit \"tests/unit/*.test.js\" \"tests/database/*.test.js\" \"tests/integration/*.test.js\" \"tests/security/*.test.js\"",
+    "test:unit": "node --test --test-concurrency=1 --test-force-exit \"tests/unit/*.test.js\"",
+    "test:db": "node --test --test-concurrency=1 --test-force-exit \"tests/database/*.test.js\"",
+    "test:integration": "node --test --test-concurrency=1 --test-force-exit \"tests/integration/*.test.js\"",
+    "test:security": "node --test --test-concurrency=1 --test-force-exit \"tests/security/*.test.js\"",
+    "test:perf": "node --test --test-concurrency=1 --test-force-exit \"tests/performance/*.test.js\"",
+    "test:coverage": "node --test --test-concurrency=1 --test-force-exit --experimental-test-coverage \"--test-coverage-exclude=tests/**\" \"tests/unit/*.test.js\" \"tests/database/*.test.js\" \"tests/integration/*.test.js\" \"tests/security/*.test.js\"",
+    "test:all": "npm test && npm run test:perf && npm run audit",
+    "audit": "npm audit",
+    "migrate": "node scripts/db.js migrate",
+    "migrate:undo": "node scripts/db.js undo",
+    "migrate:status": "node scripts/db.js status",
+    "seed": "node scripts/db.js seed",
     "db:setup": "npm run migrate && npm run seed",
-    "db:reset": "npm run migrate:reset && npm run seed:force",
-    "db:fresh": "npm run db:reset",
-    "dbt": "node scripts/db-setup.js --migrate-only=false",
-    "debug": "nodemon --inspect server.js"
+    "db:check": "node scripts/db.js check",
+    "admin:create": "node scripts/create-admin.js",
+    "role:permissions": "node scripts/role-permissions.js"
   },
   "keywords": [],
   "author": "",
@@ -27,18 +35,26 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dayjs": "^1.11.19",
-    "debug": "^4.4.3",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.0.2",
     "mysql2": "^3.18.2",
     "node-cron": "^4.2.1",
-    "pm2": "^6.0.14",
+    "pm2": "^7.1.2",
     "redis": "^5.11.0",
+    "sequelize": "^6.37.8",
+    "umzug": "^3.8.3",
     "winston": "^3.19.0"
   },
-  "devDependencies": {
-    "nodemon": "^3.1.14"
+  "overrides": {
+    "sequelize": {
+      "uuid": "^11.1.1"
+    }
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

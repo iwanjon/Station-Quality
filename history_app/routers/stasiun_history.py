@@ -28,29 +28,20 @@ router = APIRouter()
 
 # db_dependency = Annotated[Session, Depends(get_db)]
 
-def round_datetime(dt: datetime) -> datetime:
-    """
-    Rounds a datetime string to the nearest second based on milliseconds.
-    If milliseconds are < 50, it rounds down; otherwise, it rounds up.
+def to_db_datetime(value):
+    """A metadata time as a DATETIME column holds it: naive UTC, rounded to the second.
 
-    Args:
-    - date_str (str): The datetime string in ISO format, e.g., "2023-08-06T07:45:29.525000Z"
-    
-    Returns:
-    - datetime: The rounded datetime object.
+    Saving and looking up must use this same value. MySQL rounds fractions of a second itself, so a
+    lookup with any other rounding misses the saved row and a duplicate is added on every update.
     """
-    # Convert the string to a datetime object
-    # dt = datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%S.%fZ")
-    
-    # Check the milliseconds and round accordingly
-    if dt.microsecond // 1000 >= 50:
-        # Round up (add 1 second)
-        dt_rounded = (dt + timedelta(seconds=1)).replace(microsecond=0)
-    else:
-        # Round down (remove microseconds)
-        dt_rounded = dt.replace(microsecond=0)
-    
-    return dt_rounded
+    if value is None:
+        return None
+    dt = value.datetime if hasattr(value, "datetime") else value
+    if dt.microsecond >= 500000:
+        dt = dt + timedelta(seconds=1)
+    return dt.replace(microsecond=0, tzinfo=None)
+
+
 
 # # Example Usage
 # date_str = "2023-08-06T07:45:29.525000Z"
@@ -80,7 +71,7 @@ class TodoRequest(BaseModel):
 
 
 @router.get("/stasiun_history/{stasiun_code}", status_code=status.HTTP_200_OK)
-async def getstationhistory(db: db_dependency, stasiun_code:str):
+def getstationhistory(db: db_dependency, stasiun_code:str):
 
     stasiun:Stasiun|None = db.query(Stasiun).filter(Stasiun.kode_stasiun == stasiun_code).first()
 
@@ -104,20 +95,17 @@ async def getstationhistory(db: db_dependency, stasiun_code:str):
 
 
 @router.put("/stasiun_history/{stasiun_code}", status_code=status.HTTP_204_NO_CONTENT)
-async def updatestationhistory( db: db_dependency,
-                      stasiun_code: str):
-    # if user is None:
-    #     raise HTTPException(status_code=401, detail='Authentication Failed')
+def updatestationhistory(db: db_dependency, stasiun_code: str):
+    # A plain def runs in a worker thread, so waiting for the metadata service does not stop the app.
     stasiun:Stasiun|None = db.query(Stasiun).filter(Stasiun.kode_stasiun == stasiun_code).first()
-    
     if not stasiun :
         raise HTTPException(status_code=404, detail='Stasiun not found.')
-    
-    # if stasiun_code != "AAFM":
-    #     stasiun2:Stasiun|None = db.query(Stasiun).filter(Stasiun.kode_stasiun == "AAFM").first()
-    #     if not stasiun2 :
-    #         log.info("AAFM IS DISSAPIER")
-    #         log.info(stasiun.kode_stasiun)
+    stasiun_id, network = stasiun.stasiun_id, stasiun.net
+
+    # End the read before the slow call: an open transaction keeps a lock on `stasiun` that blocks
+    # schema changes, and every query queued behind them.
+    db.rollback()
+
     xml_url = settings.INV_URL
     xml_path:MetadataXMLPath|None = db.query(MetadataXMLPath).filter(MetadataXMLPath.path == xml_url).first()
 
@@ -139,84 +127,55 @@ async def updatestationhistory( db: db_dependency,
         deleted_static_images = clear_static_images_only()
         log.info("========= deleted deleted_static_images {} ========".format(deleted_static_images))
     
-    log.info("station_data: {}".format(stasiun.__dict__))
-    
-    history_data = get_station_history(stasiun_code,True)
-
+    history_data = get_station_history(stasiun_code, True, network)
+    if not history_data:
+        raise HTTPException(status_code=404, detail='no channels in the station metadata.')
     log.info("history_data: {}".format(history_data))
 
-    for ind, i in enumerate(history_data):
-        date_formated = round_datetime(i[6])
-        # str_date_formated =  date_formated.strftime("%Y-%m-%dT%H:%M:%S") + "Z"
-        exist_history:StasiunHistory|None = db.query(StasiunHistory).filter(StasiunHistory.sensor_name == i[2], StasiunHistory.digitizer_name == i[3], StasiunHistory.start_date == date_formated, StasiunHistory.channel==i[1], StasiunHistory.stasiun_id == stasiun.stasiun_id).first()
-        dumps13 = json.dumps(i[13], default=encode_complex_pairs, ensure_ascii=False)
-        # loads13 = json.loads(dumps13, object_hook=decode_complex_pairs)
-        loads13 = json.loads(dumps13)
-        print(ind)
-        log.info("exist history and vairble input")
-        log.info("{} , {} ,{} ,{} ".format(i[2],  i[3], i[6], i[1]))
-        log.info(exist_history)
-        if not exist_history:
-            new_hist = StasiunHistory()
-            
-            new_hist.stasiun_id = stasiun.stasiun_id
-            new_hist.channel = i[1]
-            new_hist.sensor_name = i[2]
-            new_hist.digitizer_name = i[3]
-            new_hist.total_gain = i[4]
-            new_hist.input_unit = i[5]
-            new_hist.start_date = i[6].datetime
-            new_hist.end_date = i[7].datetime if i[7] else None
-            new_hist.status = i[8]
-            new_hist.latitude = i[9]
-            new_hist.longitude = i[10]
-            new_hist.elevation = i[11]
-            new_hist.sampling_rate = i[12]
-            new_hist.paz = loads13
-            new_hist.response_path = i[14]
-            log.info("new_hist object")
-            log.info(new_hist.__dict__)
-            
-            db.add(new_hist)
-            db.flush()
-            db.commit()
-            log.info("new station history inserted")
-        # elif exist_history.end_date != i[7]:
-        else:
-            exist_history.stasiun_id = stasiun.stasiun_id
-            exist_history.channel = i[1]
-            exist_history.sensor_name = i[2]
-            exist_history.digitizer_name = i[3]
-            exist_history.total_gain = i[4]
-            exist_history.input_unit = i[5]
-            exist_history.start_date = i[6].datetime
-            exist_history.end_date = i[7].datetime if i[7] else None
-            exist_history.status = i[8]
-            exist_history.latitude = i[9]
-            exist_history.longitude = i[10]
-            exist_history.elevation = i[11]
-            exist_history.sampling_rate = i[12]
-            exist_history.paz = loads13
-            exist_history.response_path = i[14]
-            
-            db.add(exist_history)
-            db.flush()
-            db.commit()
-            log.info("station history updated")
-        # else:
-        #     continue
-        
-    # Step 4: Commit all changes at the end
-    # try:
-    #     db.commit()
-    #     log.info("Station history updated successfully.")
-    # except Exception as e:
-    #     db.rollback()  # Rollback in case of failure
-    #     log.error(f"Failed to commit changes: {e}")
-    #     raise HTTPException(status_code=500, detail="Internal server error")
-    # db.commit()
-    
+    # One transaction: the station's rows match the metadata afterwards, or nothing changed.
+    kept = set()
+    try:
+        for i in history_data:
+            start_date = to_db_datetime(i[6])
+            location_code = i[15]
+            row = db.query(StasiunHistory).filter(
+                StasiunHistory.stasiun_id == stasiun_id,
+                StasiunHistory.channel == i[1],
+                StasiunHistory.location_code == location_code,
+                StasiunHistory.sensor_name == i[2],
+                StasiunHistory.digitizer_name == i[3],
+                StasiunHistory.start_date == start_date,
+            ).first() or StasiunHistory(stasiun_id=stasiun_id)
 
+            row.channel = i[1]
+            row.location_code = location_code
+            row.sensor_name = i[2]
+            row.digitizer_name = i[3]
+            row.total_gain = i[4]
+            row.input_unit = i[5]
+            row.start_date = start_date
+            row.end_date = to_db_datetime(i[7])
+            row.status = i[8]
+            row.latitude = i[9]
+            row.longitude = i[10]
+            row.elevation = i[11]
+            row.sampling_rate = i[12]
+            row.paz = json.loads(json.dumps(i[13], default=encode_complex_pairs, ensure_ascii=False))
+            row.response_path = i[14]
+            db.add(row)
+            db.flush()
+            kept.add(row.history_id)
+
+        # Rows the metadata no longer lists: corrected or removed epochs, and duplicates of a kept row.
+        removed = db.query(StasiunHistory).filter(
+            StasiunHistory.stasiun_id == stasiun_id,
+            StasiunHistory.history_id.notin_(list(kept)),
+        ).delete(synchronize_session=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    log.info("station %s history: %d rows kept, %d removed", stasiun_code, len(kept), removed)
 
 
 

@@ -1,261 +1,163 @@
-import pool from '../config/database.js';
+// Roles, permissions and the links between them.
+import { sequelize, Role, Permission, RolePermission, User } from '../models/index.js';
+import { isProtectedRole } from '../config/roles.js';
+import { sendFailure } from '../utils/response.js';
+import { isScalar } from '../utils/validators.js';
 
-// ==========================================
-// PERMISSIONS
-// ==========================================
+const serverError = (res, action, error) => {
+  console.error(`Error ${action}:`, error);
+  return sendFailure(res, 500, 'Internal server error');
+};
 
-export const getAllPermissions = async (req, res) => {
-    try {
-        const [rows] = await pool.query('SELECT * FROM permissions ORDER BY permission_name ASC');
+/** The MySQL error code behind a Sequelize error. */
+const databaseCode = (error) => error.parent?.code;
+
+/**
+ * Handlers for a table made of an id, a unique name and a description.
+ * @param {(row: object, name: string) => (string|null)} [options.renameProblem]   why a row cannot take a new name
+ * @param {(row: object, transaction: object) => Promise<string|null>} [options.removalProblem]  why a row must stay
+ */
+const namedResource = ({ model, idColumn, nameColumn, label, renameProblem, removalProblem }) => {
+  const plural = model.tableName;
+  const singular = label.toLowerCase();
+  const missingName = `${nameColumn} is required`;
+  const duplicate = `${label} name already exists`;
+  const notFound = `${label} not found`;
+
+  const writeError = (res, action, error) =>
+    databaseCode(error) === 'ER_DUP_ENTRY'
+      ? sendFailure(res, 409, duplicate)
+      : serverError(res, action, error);
+
+  return {
+    list: async (req, res) => {
+      try {
+        const rows = await model.findAll({ order: [[nameColumn, 'ASC']], raw: true });
         res.json({ success: true, data: rows });
-    } catch (error) {
-        console.error('Error fetching permissions:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
-};
+      } catch (error) {
+        serverError(res, `fetching ${plural}`, error);
+      }
+    },
 
-export const createPermission = async (req, res) => {
-    try {
-        const { permission_name, description } = req.body;
+    create: async (req, res) => {
+      try {
+        const { [nameColumn]: name, description } = req.body;
+        if (!name) return sendFailure(res, 400, missingName);
 
-        if (!permission_name) {
-            return res.status(400).json({ success: false, message: 'permission_name is required' });
-        }
-
-        const [result] = await pool.query(
-            'INSERT INTO permissions (permission_name, description) VALUES (?, ?)',
-            [permission_name, description || null]
-        );
-
-        res.status(201).json({ 
-            success: true, 
-            message: 'Permission created successfully',
-            data: { permission_id: result.insertId, permission_name, description }
+        const row = await model.create({ [nameColumn]: name, description: description || null });
+        res.status(201).json({
+          success: true,
+          message: `${label} created successfully`,
+          data: { [idColumn]: row[idColumn], [nameColumn]: name, description },
         });
-    } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(409).json({ success: false, message: 'Permission name already exists' });
-        }
-        console.error('Error creating permission:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
-};
+      } catch (error) {
+        writeError(res, `creating ${singular}`, error);
+      }
+    },
 
-// ==========================================
-// ROLES
-// ==========================================
+    update: async (req, res) => {
+      try {
+        const { id } = req.params;
+        const { [nameColumn]: name, description } = req.body;
+        if (!name) return sendFailure(res, 400, missingName);
 
-export const getAllRoles = async (req, res) => {
-    try {
-        const [rows] = await pool.query('SELECT * FROM roles ORDER BY role_name ASC');
-        res.json({ success: true, data: rows });
-    } catch (error) {
-        console.error('Error fetching roles:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
-};
-
-export const createRole = async (req, res) => {
-    try {
-        const { role_name, description } = req.body;
-
-        if (!role_name) {
-            return res.status(400).json({ success: false, message: 'role_name is required' });
+        if (renameProblem) {
+          const row = await model.findOne({ where: { [idColumn]: id }, raw: true });
+          const problem = row && renameProblem(row, name);
+          if (problem) return sendFailure(res, 400, problem);
         }
 
-        const [result] = await pool.query(
-            'INSERT INTO roles (role_name, description) VALUES (?, ?)',
-            [role_name, description || null]
+        const [matched] = await model.update(
+          { [nameColumn]: name, description: description || null },
+          { where: { [idColumn]: id } }
         );
+        if (matched === 0) return sendFailure(res, 404, notFound);
+        res.json({ success: true, message: `${label} updated successfully` });
+      } catch (error) {
+        writeError(res, `updating ${singular}`, error);
+      }
+    },
 
-        res.status(201).json({ 
-            success: true, 
-            message: 'Role created successfully',
-            data: { role_id: result.insertId, role_name, description }
+    // Links in role_permissions are removed by ON DELETE CASCADE.
+    remove: async (req, res) => {
+      try {
+        const where = { [idColumn]: req.params.id };
+        const { problem, deleted } = await sequelize.transaction(async (transaction) => {
+          if (removalProblem) {
+            // Locked until the delete is done, so the row cannot be put to use in between.
+            const row = await model.findOne({ where, transaction, lock: transaction.LOCK.UPDATE, raw: true });
+            const reason = row && (await removalProblem(row, transaction));
+            if (reason) return { problem: reason };
+          }
+          return { deleted: await model.destroy({ where, transaction }) };
         });
-    } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(409).json({ success: false, message: 'Role name already exists' });
-        }
-        console.error('Error creating role:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
+        if (problem) return sendFailure(res, 400, problem);
+        if (deleted === 0) return sendFailure(res, 404, notFound);
+        res.json({ success: true, message: `${label} deleted successfully` });
+      } catch (error) {
+        serverError(res, `deleting ${singular}`, error);
+      }
+    },
+  };
 };
 
-// ==========================================
-// LINKING ROLE + PERMISSION
-// ==========================================
+export const permissions = namedResource({
+  model: Permission,
+  idColumn: 'permission_id',
+  nameColumn: 'permission_name',
+  label: 'Permission',
+});
+
+export const roles = namedResource({
+  model: Role,
+  idColumn: 'role_id',
+  nameColumn: 'role_name',
+  label: 'Role',
+  renameProblem: (role, name) =>
+    isProtectedRole(role) && name !== role.role_name
+      ? `The role "${role.role_name}" is built in and cannot be renamed.`
+      : null,
+  // The database would set `users.role_id` to NULL, so this has to be checked here.
+  removalProblem: async (role, transaction) => {
+    if (isProtectedRole(role)) return `The role "${role.role_name}" is built in and cannot be deleted.`;
+    const users = await User.count({ where: { role_id: role.role_id }, transaction });
+    return users > 0 ? 'Cannot delete role because it is assigned to existing users. Reassign users first.' : null;
+  },
+});
+
+/** The ids of a role/permission link, or null when either is missing or not a single value. */
+const linkIds = ({ role_id, permission_id } = {}) =>
+  [role_id, permission_id].every((value) => value && isScalar(value)) ? { role_id, permission_id } : null;
+
+const LINK_IDS_REQUIRED = 'role_id and permission_id are required';
 
 export const assignPermissionToRole = async (req, res) => {
-    try {
-        const { role_id, permission_id } = req.body;
+  try {
+    const link = linkIds(req.body);
+    if (!link) return sendFailure(res, 400, LINK_IDS_REQUIRED);
 
-        if (!role_id || !permission_id) {
-            return res.status(400).json({ success: false, message: 'role_id and permission_id are required' });
-        }
-
-        // INSERT IGNORE prevents a crash if this exact role+permission link already exists
-        await pool.query(
-            'INSERT IGNORE INTO role_permissions (role_id, permission_id) VALUES (?, ?)',
-            [role_id, permission_id]
-        );
-
-        res.json({ 
-            success: true, 
-            message: 'Permission successfully assigned to role' 
-        });
-    } catch (error) {
-        // If a user sends a role_id or permission_id that doesn't exist, MySQL throws a foreign key error
-        if (error.code === 'ER_NO_REFERENCED_ROW_2') {
-            return res.status(404).json({ success: false, message: 'Role or Permission ID does not exist' });
-        }
-        console.error('Error assigning permission:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
+    // INSERT IGNORE: assigning a link again, or an unknown id, is not reported as an error.
+    await RolePermission.bulkCreate([link], { ignoreDuplicates: true });
+    res.json({ success: true, message: 'Permission successfully assigned to role' });
+  } catch (error) {
+    if (databaseCode(error) === 'ER_NO_REFERENCED_ROW_2') {
+      return sendFailure(res, 404, 'Role or Permission ID does not exist');
     }
+    serverError(res, 'assigning permission', error);
+  }
 };
-
-
-
-
-
-
-
-
-
-
-
-
-// ==========================================
-// UPDATE & DELETE PERMISSIONS
-// ==========================================
-
-export const updatePermission = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { permission_name, description } = req.body;
-
-        if (!permission_name) {
-            return res.status(400).json({ success: false, message: 'permission_name is required' });
-        }
-
-        const [result] = await pool.query(
-            'UPDATE permissions SET permission_name = ?, description = ? WHERE permission_id = ?',
-            [permission_name, description || null, id]
-        );
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ success: false, message: 'Permission not found' });
-        }
-
-        res.json({ success: true, message: 'Permission updated successfully' });
-    } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(409).json({ success: false, message: 'Permission name already exists' });
-        }
-        console.error('Error updating permission:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
-};
-
-export const deletePermission = async (req, res) => {
-    try {
-        const { id } = req.params;
-        // Thanks to ON DELETE CASCADE, this automatically removes the links in role_permissions too!
-        const [result] = await pool.query('DELETE FROM permissions WHERE permission_id = ?', [id]);
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ success: false, message: 'Permission not found' });
-        }
-
-        res.json({ success: true, message: 'Permission deleted successfully' });
-    } catch (error) {
-        console.error('Error deleting permission:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
-};
-
-// ==========================================
-// UPDATE & DELETE ROLES
-// ==========================================
-
-export const updateRole = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { role_name, description } = req.body;
-
-        if (!role_name) {
-            return res.status(400).json({ success: false, message: 'role_name is required' });
-        }
-
-        const [result] = await pool.query(
-            'UPDATE roles SET role_name = ?, description = ? WHERE role_id = ?',
-            [role_name, description || null, id]
-        );
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ success: false, message: 'Role not found' });
-        }
-
-        res.json({ success: true, message: 'Role updated successfully' });
-    } catch (error) {
-        if (error.code === 'ER_DUP_ENTRY') {
-            return res.status(409).json({ success: false, message: 'Role name already exists' });
-        }
-        console.error('Error updating role:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
-};
-
-export const deleteRole = async (req, res) => {
-    try {
-        const { id } = req.params;
-        // Keep in mind: Deleting a role might affect users assigned to it!
-        // (If your users table has a strict foreign key to role_id, this might throw an error 
-        //  unless you reassign those users to a different role first).
-        const [result] = await pool.query('DELETE FROM roles WHERE role_id = ?', [id]);
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ success: false, message: 'Role not found' });
-        }
-
-        res.json({ success: true, message: 'Role deleted successfully' });
-    } catch (error) {
-        // Handle constraint error if users are still using this role
-        if (error.code === 'ER_ROW_IS_REFERENCED_2') {
-            return res.status(400).json({ 
-                success: false, 
-                message: 'Cannot delete role because it is assigned to existing users. Reassign users first.' 
-            });
-        }
-        console.error('Error deleting role:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
-    }
-};
-
-// ==========================================
-// UNLINK ROLE + PERMISSION (DELETE specific permission from a role)
-// ==========================================
 
 export const removePermissionFromRole = async (req, res) => {
-    try {
-        const { role_id, permission_id } = req.body;
+  try {
+    const link = linkIds(req.body);
+    if (!link) return sendFailure(res, 400, LINK_IDS_REQUIRED);
 
-        if (!role_id || !permission_id) {
-            return res.status(400).json({ success: false, message: 'role_id and permission_id are required' });
-        }
-
-        const [result] = await pool.query(
-            'DELETE FROM role_permissions WHERE role_id = ? AND permission_id = ?',
-            [role_id, permission_id]
-        );
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ success: false, message: 'That permission is not assigned to that role' });
-        }
-
-        res.json({ success: true, message: 'Permission removed from role successfully' });
-    } catch (error) {
-        console.error('Error removing permission from role:', error);
-        res.status(500).json({ success: false, message: 'Internal server error' });
+    const deleted = await RolePermission.destroy({ where: link });
+    if (deleted === 0) {
+      return sendFailure(res, 404, 'That permission is not assigned to that role');
     }
+    res.json({ success: true, message: 'Permission removed from role successfully' });
+  } catch (error) {
+    serverError(res, 'removing permission from role', error);
+  }
 };

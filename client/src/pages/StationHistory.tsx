@@ -12,6 +12,7 @@ interface StationHistory {
   kode_stasiun: string;
   net: string;
   channel: string | null;
+  location_code: string | null;
   digitizer_name: string | null;
   total_gain: number | null;
   input_unit: string | null;
@@ -39,17 +40,23 @@ const StationHistory = () => {
   const [instrumentImages, setInstrumentImages] = useState<Record<number, string>>({});
   const [stationId, setStationId] = useState<number | null>(null);
   const [updating, setUpdating] = useState(false);
+  // A failed update is shown above the table, which stays visible.
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
-  const formatDate = (dateString: string | null) => {
+  const formatDate = (dateString: string | null, timeZone?: string) => {
     if (!dateString) return '-';
     return new Date(dateString).toLocaleDateString('id-ID', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
-      minute: '2-digit'
+      minute: '2-digit',
+      timeZone,
     });
   };
+
+  // Metadata start and end dates are UTC, as in the station metadata itself.
+  const formatUtc = (dateString: string | null) => (dateString ? `${formatDate(dateString, 'UTC')} UTC` : '-');
 
   const handleShowInstrumentDetail = (instrument: StationHistory) => {
     setSelectedInstrument(instrument);
@@ -133,6 +140,13 @@ const StationHistory = () => {
       enableSorting: false,
     },
     {
+      accessorKey: "location_code",
+      header: "Location",
+      cell: ({ getValue }: { getValue: () => unknown }) => (getValue() as string | null) || "-",
+      size: 80,
+      enableSorting: false,
+    },
+    {
       accessorKey: "sensor_name",
       header: "Sensor Name",
       cell: ({ getValue }: { getValue: () => unknown }) => (getValue() as string | null) || "-",
@@ -170,14 +184,14 @@ const StationHistory = () => {
     {
       accessorKey: "start_date",
       header: "Start Date",
-      cell: ({ getValue }: { getValue: () => unknown }) => formatDate(getValue() as string | null),
+      cell: ({ getValue }: { getValue: () => unknown }) => formatUtc(getValue() as string | null),
       size: 120,
       enableSorting: false,
     },
     {
       accessorKey: "end_date",
       header: "End Date",
-      cell: ({ getValue }: { getValue: () => unknown }) => formatDate(getValue() as string | null),
+      cell: ({ getValue }: { getValue: () => unknown }) => formatUtc(getValue() as string | null),
       size: 120,
       enableSorting: false,
     },
@@ -301,14 +315,14 @@ const StationHistory = () => {
         }
       } catch (err) {
         console.error('❌ Error fetching station ID:', err);
-        setError('Failed to get station information for update');
+        setUpdateError('Failed to get station information for update');
         return;
       }
     }
 
     if (!currentStationId) {
       console.log('❌ No Station ID available for update');
-      setError('Station ID not available for update');
+      setUpdateError('Station ID not available for update');
       return;
     }
 
@@ -319,7 +333,7 @@ const StationHistory = () => {
     console.log('🌐 Update URL:', updateUrl);
 
     setUpdating(true);
-    setError(null);
+    setUpdateError(null);
 
     try {
       console.log('📤 Sending PUT request...');
@@ -334,12 +348,13 @@ const StationHistory = () => {
         }, 100);
       } else {
         console.log('⚠️ Update API returned success=false:', response.data.message);
-        setError(response.data.message || 'Failed to update station history');
+        setUpdateError(response.data.message || 'Failed to update station history');
       }
     } catch (err) {
       console.error('❌ Error during update:', err);
-      console.log('🔍 Error object:', err);
-      setError('Failed to update station history data');
+      // The server passes on why history_app failed, for example the metadata service being down.
+      const message = (err as { response?: { data?: { message?: string } } }).response?.data?.message;
+      setUpdateError(message ? `Update failed: ${message}` : 'Failed to update station history data');
     } finally {
       console.log('🏁 Update process completed');
       setUpdating(false);
@@ -354,8 +369,8 @@ const StationHistory = () => {
   const uniqueChannels = Array.from(new Set(historyData.map(item => item.channel).filter(Boolean))).sort();
 
   // Filter data based on selected channel
-  const filteredData = selectedChannel === 'all' 
-    ? historyData 
+  const filteredData = selectedChannel === 'all'
+    ? historyData
     : historyData.filter(item => item.channel === selectedChannel);
 
   if (loading) {
@@ -398,6 +413,14 @@ const StationHistory = () => {
     <div className="min-h-screen flex flex-col bg-gray-50">
       <MainLayout>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          {updateError && (
+            <div role="alert" className="mb-4 flex items-start justify-between gap-4 bg-red-50 border border-red-200 rounded-lg p-4 text-sm text-red-700">
+              <p>{updateError}</p>
+              <button type="button" onClick={() => setUpdateError(null)} className="text-red-500 hover:text-red-700" aria-label="Close">
+                ×
+              </button>
+            </div>
+          )}
           {/* Header */}
           <div className="mb-6">
             <div className="flex items-center gap-4 mb-4">
@@ -420,7 +443,7 @@ const StationHistory = () => {
                     Complete equipment history and configuration changes for station {stationCode}
                   </p>
                 </div>
-                
+
                 {/* Channel Filter */}
                 <div className="flex items-center gap-2">
                   <label htmlFor="channel-filter" className="text-sm font-medium text-gray-700">
@@ -611,7 +634,7 @@ const StationHistory = () => {
                           const dataStr = JSON.stringify(selectedPAZ.paz, null, 2);
                           const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
                           const exportFileDefaultName = `paz_${selectedPAZ.kode_stasiun}_${selectedPAZ.channel}_${new Date().toISOString().split('T')[0]}.json`;
-                          
+
                           const linkElement = document.createElement('a');
                           linkElement.setAttribute('href', dataUri);
                           linkElement.setAttribute('download', exportFileDefaultName);

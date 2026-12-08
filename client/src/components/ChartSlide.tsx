@@ -39,7 +39,7 @@ interface ChartSlideProps {
   };
   height?: number;
   referenceLines?: ReferenceLineConfig[];
-  xAxisProps?: any; // <-- [LANGKAH 1] Tambahkan prop baru di sini
+  xAxisProps?: any;
 }
 
 const ChartSlide: React.FC<ChartSlideProps> = ({
@@ -50,7 +50,7 @@ const ChartSlide: React.FC<ChartSlideProps> = ({
   yAxisProps = {},
   height = 240,
   referenceLines,
-  xAxisProps = {}, // <-- [LANGKAH 2] Terima prop baru, dengan default objek kosong
+  xAxisProps = {},
 }) => {
   return (
     <CardContainer>
@@ -61,10 +61,10 @@ const ChartSlide: React.FC<ChartSlideProps> = ({
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data}>
             <CartesianGrid stroke="#e5e7eb" strokeDasharray="5 5" />
-            
+
             {/*-- [LANGKAH 3] Terapkan prop baru ke komponen XAxis --*/}
-            <XAxis 
-              dataKey="date" 
+            <XAxis
+              dataKey="date"
               tick={{ fontSize: 10 }} // Atur font dasar
               {...xAxisProps} // Terapkan semua konfigurasi dari parent (angle, formatter, dll)
             />
@@ -88,7 +88,7 @@ const ChartSlide: React.FC<ChartSlideProps> = ({
                 isAnimationActive={false}
               />
             ))}
-            
+
             {referenceLines && referenceLines.map((line, index) => (
               <ReferenceLine
                 key={`ref-${index}`}
@@ -98,7 +98,7 @@ const ChartSlide: React.FC<ChartSlideProps> = ({
                 strokeDasharray="4 4"
               />
             ))}
-            
+
           </LineChart>
         </ResponsiveContainer>
       </div>

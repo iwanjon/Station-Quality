@@ -1,37 +1,33 @@
-import 'dotenv/config';
-import mysql from 'mysql2/promise';
+// The ORM connection (Sequelize over mysql2). Models live in ../models.
+import { Sequelize } from 'sequelize';
+import { DATABASE } from './env.js';
 
-const dbConfig = {
-  host: process.env.MYSQL_HOST || process.env.DB_HOST || 'localhost',
-  user: process.env.MYSQL_USER || process.env.DB_USER || 'root',
-  password: process.env.MYSQL_PASS || process.env.DB_PASS || 'admin',
-  database: process.env.MYSQL_NAME || process.env.DB_NAME || 'station_quality_control',
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0
+/** The process time zone as `+07:00`. */
+const localUtcOffset = () => {
+  const minutes = -new Date().getTimezoneOffset();
+  const pad = (n) => String(Math.floor(n)).padStart(2, '0');
+  return `${minutes < 0 ? '-' : '+'}${pad(Math.abs(minutes) / 60)}:${pad(Math.abs(minutes) % 60)}`;
 };
 
-const pool = mysql.createPool(dbConfig);
+export const sequelize = new Sequelize(DATABASE.name, DATABASE.user, DATABASE.password, {
+  host: DATABASE.host,
+  port: DATABASE.port,
+  dialect: 'mysql',
+  // DATETIME values hold local time. Read them that way and leave the session time zone to the
+  // database server, so CURRENT_TIMESTAMP keeps its meaning.
+  timezone: localUtcOffset(),
+  keepDefaultTimezone: true,
+  logging: DATABASE.logging ? console.log : false,
+  dialectOptions: {
+    // An UPDATE must report matched rows, not changed rows: saving unchanged values is not "not found".
+    flags: '+FOUND_ROWS',
+  },
+  // Keep idle connections for a minute, as the previous mysql2 pool did, to avoid reconnecting.
+  pool: { max: 10, min: 0, idle: 60000 },
+  define: {
+    timestamps: false, // the database maintains its own timestamp columns
+    freezeTableName: true,
+  },
+});
 
-// Test database connection
-async function testConnection() {
-  try {
-    const connection = await pool.getConnection();
-    console.log('✅ Database connected successfully');
-    
-    // Test query
-    const [rows] = await connection.execute('SELECT 1 as test');
-    console.log(`✅ Database query test successful: ${rows[0].test}`);
-    
-    connection.release();
-    return true;
-  } catch (error) {
-    console.error('❌ Database connection failed:', error.message);
-    return false;
-  }
-}
-
-// testConnection();
-
-export { pool, testConnection };
-export default pool;
+export default sequelize;

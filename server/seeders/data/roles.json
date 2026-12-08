@@ -1,0 +1,4 @@
+[
+  {"role_id":1,"role_name":"administrator","description":"administrator"},
+  {"role_id":2,"role_name":"staff","description":"staff"}
+]

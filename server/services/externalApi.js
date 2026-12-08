@@ -1,437 +1,101 @@
-// services/externalApi.js
+// Calls to the upstream QC API and the SLMON feed, cached in Redis where it is available.
 import axios from 'axios';
+import dayjs from 'dayjs';
 import getRedisClient from '../config/redisClient.js';
-import dummy_qc_summary from './dummy_response_data.js'
-import dayjs from "dayjs";
+import { API_BASE_URL, API_KEY, SLMON_URL } from '../config/env.js';
+import { cached, readCache } from '../utils/cacheHelper.js';
 
-const API_BASE_URL = process.env.API_BASE_URL;
-const API_KEY = process.env.API_KEY;
+const HOUR = 3600;
+const DAY = 86400;
+const DEFAULT_CACHE_TTL = HOUR;
+const SLMON_CACHE_TTL = 60;
 
-const DEFAULT_CACHE_TTL = 3600; 
+/** Joins values into URL path segments, so that none of them can add path or query parts. */
+export const toPath = (...segments) => segments.map(encodeURIComponent).join('/');
 
-// console.log("🌍 API_BASE_URL:", process.env.API_BASE_URL);
-// console.log("🔑 API_KEY:", process.env.API_KEY);
+/** Authenticated GET against the upstream API. */
+export const apiGet = (path, { headers, ...options } = {}) =>
+  axios.get(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: { Authorization: `Bearer ${API_KEY}`, ...headers },
+  });
 
-export async function fetchQCSiteDetail(code) {
-  const cacheKey = `qc:sitedetail:${code}`;
-  const redisClient = getRedisClient();
+/** `apiGet` that asks for JSON. */
+export const apiGetJson = (path, options) =>
+  apiGet(path, { ...options, headers: { Accept: 'application/json' } });
 
-  if (redisClient) {
-    try {
-      const cachedData = await redisClient.get(cacheKey);
-      if (cachedData) {
-        console.log(`📦 QC Site Detail dari cache untuk: ${code}`);
-        return JSON.parse(cachedData);
-      }
-    } catch (err) {
-      console.warn(`⚠️ Gagal mengambil dari cache Redis (QCSiteDetail): ${err.message}`);
-    }
+const logApiError = (label, err) => {
+  if (err.response) {
+    console.error(`❌ ${label} API error:`, err.response.status, err.response.data);
+  } else {
+    console.error(`❌ ${label} request failed:`, err.message);
   }
+};
 
+/** Runs `request`, returns its body and logs failures before rethrowing them. */
+const fetchBody = async (label, request) => {
   try {
-    const url = `${API_BASE_URL}/qc/site/detail/${code}`;
-    console.log("🔎 Fetching QC Site Detail from:", url);
-    const response = await axios.get(url, {
-      headers: { 
-        Authorization: `Bearer ${API_KEY}`,
-        Accept: "application/json"
-      },
-    });
-
-    if (redisClient) {
-      try {
-        // Cache data untuk 1 hari karena data site jarang berubah
-        await redisClient.setEx(cacheKey, 86400, JSON.stringify(response.data));
-      } catch (err) {
-        console.warn(`⚠️ Gagal menyimpan ke cache Redis (QCSiteDetail): ${err.message}`);
-      }
-    }
+    console.log(`🔎 Fetching ${label}`);
+    const response = await request();
     return response.data;
   } catch (err) {
-    if (err.response) {
-      console.error("❌ API Error:", err.response.status, err.response.data);
-    } else {
-      console.error("❌ Request setup error:", err.message);
-    }
-    throw err;
-  }
-}
-
-export async function fetchQCDetail(stationId, date) {
-  const cacheKey = `qc:detail:${stationId}:${date}`;
-  const redisClient = getRedisClient();
-
-  if (redisClient) {
-    try {
-      const cachedData = await redisClient.get(cacheKey);
-      if (cachedData) {
-        console.log(`📦 QC Detail dari cache untuk: ${stationId} on ${date}`);
-        return JSON.parse(cachedData);
-      }
-    } catch (err) {
-      console.warn(`⚠️ Gagal mengambil dari cache Redis (QCDetail): ${err.message}`);
-    }
-  }
-
-  try {
-    const url = `${API_BASE_URL}/qc/data/detail/${stationId}/${date}`;
-    console.log("🔎 Fetching QC Detail from:", url);
-    const response = await axios.get(url, {
-      headers: { 
-        Authorization: `Bearer ${API_KEY}`,
-        Accept: "application/json"
-      },
-    });
-
-    if (redisClient) {
-      try {
-        await redisClient.setEx(cacheKey, DEFAULT_CACHE_TTL, JSON.stringify(response.data));
-      } catch (err) {
-        console.warn(`⚠️ Gagal menyimpan ke cache Redis (QCDetail): ${err.message}`);
-      }
-    }
-    return response.data;
-  } catch (err) {
-    if (err.response) {
-      console.error("❌ API Error:", err.response.status, err.response.data);
-    } else if (err.request) {
-      console.error("❌ No response from API:", err.request);
-    } else {
-      console.error("❌ Request setup error:", err.message);
-    }
-    throw err;
-  }
-}
-
-
-export const fetchLatencyDetail = async (sta_code, channel) => {
-  const cacheKey = `latency:detail:${sta_code}:${channel}`;
-  const redisClient = getRedisClient();
-
-  if (redisClient) {
-    try {
-      const cachedData = await redisClient.get(cacheKey);
-      if (cachedData) {
-        console.log(`📦 Latency Detail dari cache untuk: ${sta_code}`);
-        return JSON.parse(cachedData);
-      }
-    } catch (err) {
-      console.warn(`⚠️ Gagal mengambil dari cache Redis (LatencyDetail): ${err.message}`);
-    }
-  }
-
-  try {
-    const url = `${API_BASE_URL}/metadata/latency/${sta_code}/${channel}`;
-    console.log("🔎 Fetching Latency Detail from:", url);
-    const response = await axios.get(url, {
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-        Accept: "application/json",
-      },
-    });
-
-    if (redisClient) {
-      try {
-        await redisClient.setEx(cacheKey, DEFAULT_CACHE_TTL, JSON.stringify(response.data));
-      } catch (err) {
-        console.warn(`⚠️ Gagal menyimpan ke cache Redis (LatencyDetail): ${err.message}`);
-      }
-    }
-    return response.data;
-  } catch (err) {
-    if (err.response) {
-      console.error("❌ API Error:", err.response.status, err.response.data);
-    } else {
-      console.error("❌ Request setup error:", err.message);
-    }
+    logApiError(label, err);
     throw err;
   }
 };
 
+const cachedApiGet = (cacheKey, ttl, label, path) =>
+  cached(cacheKey, ttl, () => fetchBody(label, () => apiGetJson(path)));
 
-// export async function fetchQCSummary(date) {
-//   const cacheKey = `qc:summary:${date}`;
-//   const redisClient = getRedisClient();
+export const fetchQCSiteDetail = (code) =>
+  cachedApiGet(`qc:sitedetail:${code}`, DAY, `QC site detail ${code}`, `/qc/site/detail/${toPath(code)}`);
 
-//   if (redisClient) {
-//     try {
-//       const cachedData = await redisClient.get(cacheKey);
-//       if (cachedData) {
-//         console.log(`📦 QC Summary dari cache untuk: ${date}`);
-//         return JSON.parse(cachedData);
-//       }
-//     } catch (err) {
-//       console.warn(`⚠️ Gagal mengambil dari cache Redis (QCSummary): ${err.message}`);
-//     }
-//   }
+export const fetchQCDetail = (stationId, date) =>
+  cachedApiGet(`qc:detail:${stationId}:${date}`, DEFAULT_CACHE_TTL,
+    `QC detail ${stationId} ${date}`, `/qc/data/detail/${toPath(stationId, date)}`);
 
-//   try {
-//     const url = `${API_BASE_URL}/qc/data/summary/${date}`;
-//     console.log("🔎 Fetching QC Summary from:", url);
-//     const response = await axios.get(url, {
-//       headers: {
-//         Authorization: `Bearer ${API_KEY}`,
-//         Accept: "application/json",
-//       },
-//     });
-    
-//     // response.data = dummy_qc_summary
+export const fetchLatencyDetail = (stationCode, channel) =>
+  cachedApiGet(`latency:detail:${stationCode}:${channel}`, DEFAULT_CACHE_TTL,
+    `latency ${stationCode} ${channel}`, `/metadata/latency/${toPath(stationCode, channel)}`);
 
-//     if (redisClient) {
-//       try {
-//         await redisClient.setEx(cacheKey, DEFAULT_CACHE_TTL, JSON.stringify(response.data));
-//       } catch (err) {
-//         console.warn(`⚠️ Gagal menyimpan ke cache Redis (QCSummary): ${err.message}`);
-//       }
-//     }
-//     return response.data;
-//   } catch (err) {
-//     if (err.response) {
-//       console.error("❌ API Error:", err.response.status, err.response.data);
-//     } else if (err.request) {
-//       console.error("❌ No response from API:", err.request);
-//     } else {
-//       console.error("❌ Request setup error:", err.message);
-//     }
-//     throw err;
-//   }
-// }
-
-// export async function fetchQCSummary(date, customTtl) {
-//   const cacheKey = `qc:summary:${date}`;
-//   const redisClient = getRedisClient();
-
-//   if (redisClient) {
-//     try {
-//       const cachedData = await redisClient.get(cacheKey);
-      
-//       if (cachedData) {
-//         // SCENARIO 1: No custom TTL requested in the route.
-//         // Just use the cache like normal!
-//         if (!customTtl) {
-//           console.log(`📦 Menggunakan cache yang ada untuk: ${date}`);
-//           return JSON.parse(cachedData);
-//         }
-
-//         // SCENARIO 2: A custom TTL WAS requested. Let's evaluate it.
-//         const remainingTtl = await redisClient.ttl(cacheKey);
-
-//         if (remainingTtl > customTtl) {
-//           console.log(`📦 Cache masih cukup lama (${remainingTtl}s > ${customTtl}s). Menggunakan cache.`);
-//           return JSON.parse(cachedData);
-//         } else {
-//           console.log(`♻️ TTL sisa ${remainingTtl}s (<= ${customTtl}s). Refreshing data...`);
-//           // It drops out of this 'if' block to fetch fresh data below
-//         }
-//       }
-//     } catch (err) {
-//       console.warn(`⚠️ Redis error: ${err.message}`);
-//     }
-//   }
-
-//   // 3. Fetch fresh data from API
-//   try {
-//     const url = `${API_BASE_URL}/qc/data/summary/${date}`;
-//     console.log("🔎 Fetching QC Summary from:", url);
-    
-//     const response = await axios.get(url, {
-//       headers: { Authorization: `Bearer ${API_KEY}`, Accept: "application/json" }
-//     });
-
-//     // 4. Determine what TTL to save the new data with
-//     const ttlToSet = customTtl ? parseInt(customTtl) : DEFAULT_CACHE_TTL;
-
-//     if (redisClient) {
-//       await redisClient.setEx(cacheKey, ttlToSet, JSON.stringify(response.data));
-//       console.log(`✅ Data disimpan dengan TTL: ${ttlToSet}s`);
-//     }
-
-//     return response.data;
-//   } catch (err) {
-//     if (err.response) {
-//       console.error("❌ API Error:", err.response.status, err.response.data);
-//     } else {
-//       console.error("❌ Request error:", err.message);
-//     }
-//     throw err;
-//   }
-// }
-
-
+/**
+ * QC summary for one date.
+ * With `customTtl`, a cached copy is reused only while its remaining lifetime exceeds `customTtl`;
+ * otherwise it is refetched and stored for `customTtl` seconds.
+ * Unlike the other fetchers, a failed cache write is an error here.
+ */
 export async function fetchQCSummary(date, customTtl) {
-  // ✅ MODIFIED: Use today's date for the cache key if customTtl exists.
-  // (Make sure to import dayjs at the top of this file if you haven't already)
-  const cacheDate = customTtl ? dayjs().format('YYYY-MM-DD') : date;
   const cacheKey = `qc:summary:${date}`;
-  
-  const redisClient = getRedisClient();
+  const client = getRedisClient();
 
-  if (redisClient) {
+  const hit = await readCache(client, cacheKey);
+  if (hit) {
+    if (!customTtl) return hit.value;
     try {
-      const cachedData = await redisClient.get(cacheKey);
-      
-      if (cachedData) {
-        // SCENARIO 1: No custom TTL requested in the route.
-        // Just use the cache like normal!
-        if (!customTtl) {
-          console.log(`📦 Menggunakan cache yang ada untuk: ${cacheDate}`);
-          return JSON.parse(cachedData);
-        }
-
-        // SCENARIO 2: A custom TTL WAS requested. Let's evaluate it.
-        const remainingTtl = await redisClient.ttl(cacheKey);
-
-        if (remainingTtl > customTtl) {
-          console.log(`📦 Cache masih cukup lama (${remainingTtl}s > ${customTtl}s). Menggunakan cache.`);
-          return JSON.parse(cachedData);
-        } else {
-          console.log(`♻️ TTL sisa ${remainingTtl}s (<= ${customTtl}s). Refreshing data...`);
-          // It drops out of this 'if' block to fetch fresh data below
-        }
-      }
+      if ((await client.ttl(cacheKey)) > customTtl) return hit.value;
+      console.log(`♻️ Refreshing ${cacheKey} (${dayjs().format('YYYY-MM-DD')})`);
     } catch (err) {
       console.warn(`⚠️ Redis error: ${err.message}`);
     }
   }
 
-  // 3. Fetch fresh data from API
-  try {
-    // Notice that this STILL uses the original 'date' variable (yesterday) for the API fetch
-    const url = `${API_BASE_URL}/qc/data/summary/${date}`;
-    console.log("🔎 Fetching QC Summary from:", url);
-    
-    const response = await axios.get(url, {
-      headers: { Authorization: `Bearer ${API_KEY}`, Accept: "application/json" }
-    });
-
-    // 4. Determine what TTL to save the new data with
-    const ttlToSet = customTtl ? parseInt(customTtl) : DEFAULT_CACHE_TTL;
-
-    if (redisClient) {
-      // Saves using the new cacheKey
-      await redisClient.setEx(cacheKey, ttlToSet, JSON.stringify(response.data));
-      console.log(`✅ Data disimpan dengan TTL: ${ttlToSet}s`);
+  return fetchBody(`QC summary ${date}`, async () => {
+    const response = await apiGetJson(`/qc/data/summary/${toPath(date)}`);
+    if (client) {
+      const ttl = customTtl ? parseInt(customTtl) : DEFAULT_CACHE_TTL;
+      await client.setEx(cacheKey, ttl, JSON.stringify(response.data));
     }
-
-    return response.data;
-  } catch (err) {
-    if (err.response) {
-      console.error("❌ API Error:", err.response.status, err.response.data);
-    } else {
-      console.error("❌ Request error:", err.message);
-    }
-    throw err;
-  }
-}
-
-
-
-export async function fetchSLMONLastStatus() {
-  const cacheKey = 'slmon:laststatus';
-  const redisClient = getRedisClient();
-
-  if (redisClient) {
-    try {
-      const cachedData = await redisClient.get(cacheKey);
-      if (cachedData) {
-        console.log('📦 SLMON LastStatus dari cache');
-        return JSON.parse(cachedData);
-      }
-    } catch (err) {
-      console.warn(`⚠️ Gagal mengambil dari cache Redis (SLMON): ${err.message}`);
-    }
-  } else {
-    console.warn("⚠️ Koneksi Redis tidak tersedia, cache dilewati (SLMON).");
-  }
-
-  const url = 'http://202.90.198.40/sismon-slmon2/data/slmon.all.laststatus.json';
-  console.log('🌐 Request ke SLMON LastStatus:', url);
-
-  try {
-    const response = await axios.get(url, {
-      headers: { Accept: "application/json" },
-      timeout: 10000,
-    });
-    
-    if (redisClient) {
-      try {
-        await redisClient.setEx(cacheKey, 60, JSON.stringify(response.data)); // TTL 60 detik
-      } catch (err) {
-        console.warn(`⚠️ Gagal menyimpan ke cache Redis (SLMON): ${err.message}`);
-      }
-    }
-    return response.data;
-  } catch (err) {
-    if (err.response) {
-      console.error("❌ SLMON API Error:", err.response.status, err.response.data);
-    } else if (err.request) {
-      console.error("❌ No response from SLMON API:", err.request);
-    } else {
-      console.error("❌ SLMON Request setup error:", err.message);
-    }
-    throw err;
-  }
-}
-
-export async function fetchPsdImage(date_str, code, channel) {
-  try {
-    const url = `${API_BASE_URL}/qc/data/psd/${date_str}/${code}/${channel}`;
-    console.log("🖼️  Fetching PSD Image from:", url);
-
-    const response = await axios.get(url, {
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-      },
-      responseType: 'stream',
-    });
     return response;
-  } catch (err) {
-    throw err;
-  }
+  });
 }
 
-export async function fetchSignalImage(date_str, code, channel) {
-  try {
-    const url = `${API_BASE_URL}/qc/data/signal/${date_str}/${code}/${channel}`;
-    console.log("📶 Fetching Signal Image from:", url);
+export const fetchSLMONLastStatus = () =>
+  cached('slmon:laststatus', SLMON_CACHE_TTL, () =>
+    fetchBody('SLMON last status', () =>
+      axios.get(SLMON_URL, { headers: { Accept: 'application/json' }, timeout: 10000 })));
 
-    const response = await axios.get(url, {
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-      },
-      responseType: 'stream',
-    });
-    return response;
-  } catch (err) {
-    throw err;
-  }
-}
+const fetchImage = (kind, date, code, channel) =>
+  apiGet(`/qc/data/${kind}/${toPath(date, code, channel)}`, { responseType: 'stream' });
 
-// export async function getData() {
-//   const cacheKey = 'external:data';
-//   const redisClient = getRedisClient();
-
-//   if (redisClient) {
-//     try {
-//       const cachedData = await redisClient.get(cacheKey);
-//       if (cachedData) {
-//         console.log('📦 Data dari cache');
-//         return JSON.parse(cachedData);
-//       }
-//     } catch (err) {
-//       console.warn(`⚠️ Gagal mengambil dari cache Redis (getData): ${err.message}`);
-//     }
-//   }
-
-//   console.log('🌐 Request ke external API');
-//   const response = await axios.get('https://jsonplaceholder.typicode.com/users');
-
-//   if (redisClient) {
-//     try {
-//       await redisClient.setEx(cacheKey, 60, JSON.stringify(response.data));
-//     } catch (err) {
-//       console.warn(`⚠️ Gagal menyimpan ke cache Redis (getData): ${err.message}`);
-//     }
-//   }
-//   return response.data;
-// }
+export const fetchPsdImage = (date, code, channel) => fetchImage('psd', date, code, channel);
+export const fetchSignalImage = (date, code, channel) => fetchImage('signal', date, code, channel);

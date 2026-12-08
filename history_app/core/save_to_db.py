@@ -1,14 +1,16 @@
 from typing import List
 from fastapi import HTTPException
 import matplotlib
-# matplotlib.use('tkagg')
-# matplotlib.use("Agg")
+# No window system: plots are only written to files, from several worker threads.
+matplotlib.use("Agg")
+import threading
+import time
 from matplotlib.gridspec import GridSpec
 import pandas as pd
 import numpy as np
 from obspy import UTCDateTime, read_inventory
-from obspy.clients.fdsn import Client
 import io
+import requests
 import urllib.request
 import os
 from obspy.core.inventory.response import CoefficientsTypeResponseStage
@@ -316,19 +318,75 @@ class Custome_Response(Response):
 
 
 
-def download_inventory_from_api(station_code: str):
-    client = Client("http://geof.bmkg.go.id")
+# pyplot keeps global state and is not thread safe; requests run in parallel threads.
+PLOT_LOCK = threading.Lock()
+
+
+def in_use(end_date) -> bool:
+    """An instrument is in use while its end date is empty or still ahead (a planned removal)."""
+    return end_date is None or end_date > UTCDateTime()
+
+
+class MetadataUnavailable(Exception):
+    """The metadata server could not be reached, failed, or did not send a metadata file."""
+
+
+def inventory_url(station_code: str, network: str = "IA") -> str:
+    """INV_URL for one station, in the station's own network.
+
+    INV_URL itself is never changed: the history update compares it with metadata_XML_path and
+    deletes all history when they differ. Its "IA.{station_code}" part is read as "<network>.<code>",
+    so II KAPI gets .../II.KAPI.xml; {network} or {net} placeholders work as well.
+    """
+    template = settings.INV_URL.replace("IA.{station_code}", "{network}.{station_code}")
+    return template.format(station_code=station_code, network=network, net=network)
+
+
+def fetch_inventory(url: str):
+    """One metadata file: the inventory, or None when the server has no such station.
+
+    The server answers an unknown station with a redirect to its dashboard (or 404), so redirects
+    are not followed. Retries INV_RETRIES times after a failure; then raises MetadataUnavailable.
+    """
+    attempts = max(0, settings.INV_RETRIES) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            response = requests.get(url, timeout=settings.INV_TIMEOUT, allow_redirects=False)
+            if response.is_redirect or response.status_code == 404:
+                log.warning("no metadata at %s (status %s)", url, response.status_code)
+                return None
+            response.raise_for_status()
+        except requests.RequestException as e:
+            log.error("metadata server failed for %s (try %d of %d): %s", url, attempt, attempts, e)
+            if attempt == attempts:
+                raise MetadataUnavailable(f"{url}: {e}") from e
+            time.sleep(settings.INV_RETRY_DELAY)
+            continue
+        try:
+            return read_inventory(io.BytesIO(response.content))
+        except Exception as e:  # an HTML page or a broken file is not worth retrying
+            log.error("%s is not a readable metadata file: %s", url, e)
+            raise MetadataUnavailable(f"{url} did not send a readable metadata file") from e
+
+
+def download_inventory_from_api(station_code: str, network: str = "IA"):
+    """The station's inventory with responses (from INV_URL), or None when there is no such station.
+
+    Raises MetadataUnavailable when the server cannot be used, so callers can tell the two apart.
+    """
+    return fetch_inventory(inventory_url(station_code.strip(), network or "IA"))
+
+
+def load_inventory(station_code: str, network: str = "IA"):
+    """The inventory, or an HTTP error: 400 for an unknown station, 502 when the service fails."""
     try:
-        inv = client.get_stations(
-            network="IA",
-            station=station_code.strip(),
-            level="response",
-            format="fdsnxml",
-        )
-        return inv
-    except Exception as e:
-        print(f"❌ Gagal mengambil inventory BMKG untuk {station_code}: {e}")
-        return None
+        inv = download_inventory_from_api(station_code, network)
+    except MetadataUnavailable as e:
+        raise HTTPException(status_code=502, detail=f"metadata service unavailable: {e}")
+    if inv is None:
+        raise HTTPException(status_code=400, detail='stasiun inventory not found.')
+    return inv
+
 
 
 
@@ -407,39 +465,18 @@ def process_waveform_plot(
     
 def get_station_history(
     station_code: str,
-    save_response = None
-
+    save_response = None,
+    network: str = "IA",
 ):
-    inv = download_inventory_from_api(station_code)
-    if inv is None:
-        raise HTTPException(status_code=400, detail='stasiun inventory not found.')
+    inv = load_inventory(station_code, network)
+    return instrument_meta(inv, station_code, save_response=save_response)
 
-    # sstt()
-    station_list = instrument_meta(inv, station_code, save_response=save_response)
 
-    # print(station_list)
-    return station_list
-    # print(f"📄 Hasil disimpan ke {output_excel}")
+def get_station_location(station_code: str, network: str = "IA"):
+    """[latitude, longitude, elevation]; an item is None when the metadata leaves it out."""
+    station = load_inventory(station_code, network)[0][0]
+    return [station.latitude, station.longitude, station.elevation]
 
-def get_station_location(
-    station_code: str,
-
-):
-    inv = download_inventory_from_api(station_code)
-    if inv is None:
-        raise HTTPException(status_code=400, detail='stasiun inventory not found.')
-
-    
-    station_location = []
-    station_latitude = inv[0][0].latitude or 0
-    station_longitude = inv[0][0].longitude or 0
-    station_elevation = inv[0][0].elevation or 0
-    
-    station_location.append(station_latitude)
-    station_location.append(station_longitude)
-    station_location.append(station_elevation)
-    
-    return station_location
 
 
 def get_polesZerosResponseStage(inv, tr):
@@ -472,17 +509,24 @@ def get_coefficientsTypeResponseStagee(inv, tr):
 
 
 def get_stage_gain(channel):
+    """The channel's total gain, or None when it has no response stages.
 
-    resp_stages = channel.response.response_stages 
-    
-    stages = 1
+    The overall sensitivity stated in the metadata is used. Multiplying the stage gains is only the
+    fallback: ObsPy counts the datalogger gain twice in some SeisComP files (II KAPI: 3e15 instead of
+    1.8e9), and some metadata leaves a stage gain at 0. For IA stations both give the same number.
+    """
+    stages = channel.response.response_stages if channel.response else None
+    if not stages:
+        return None
+    sensitivity = channel.response.instrument_sensitivity
+    if sensitivity is not None and sensitivity.value:
+        return sensitivity.value
+    total = 1
+    for stage in stages:
+        if stage.stage_gain is not None:
+            total *= stage.stage_gain
+    return total
 
-    for idx , i in enumerate(resp_stages):
-
-        stages *= i.stage_gain
-        # print(" === Stage gain: {} = {} total stage gain {} === ".format(idx, i.stage_gain, stages))
-
-    return stages
 
 
 # def get_vars_safe(obj, attr):
@@ -609,20 +653,20 @@ def instrument_meta(inv,sta, save_response=None):
                 elevation = i._elevation
                 
                 # Added network, station, and channel indices to make the file name strictly unique
-                file_name = f"{sta}_{code}_{replace_symbol(str(sensor_type))}_{replace_symbol(str(datalogger_type))}_{int(final_constant)}_{net_idx}_{sta_idx}_{chan_idx}"
+                file_name = f"{sta}_{code}_{replace_symbol(str(sensor_type))}_{replace_symbol(str(datalogger_type))}_{int(final_constant or 0)}_{net_idx}_{sta_idx}_{chan_idx}"
                 print(file_name)
                 
-                if save_response:
+                if save_response and final_constant is None:
+                    file_name = None  # nothing to plot
+                elif save_response:
                     file_path = os.path.join(STATIC_FOLDER, file_name + ".jpg")
-                    print(file_path, STATIC_FOLDER)
                     try:
-                        plt.close("all")
-                        respo = i.response
-                        figur = respo.plot(0.001, outfile=file_path)
-                        figur.clear()
-                        del figur
-                        plt.close()
-                        plt.close("all")
+                        with PLOT_LOCK:
+                            plt.close("all")
+                            figur = i.response.plot(0.001, outfile=file_path)
+                            figur.clear()
+                            del figur
+                            plt.close("all")
                     except Exception as e:
                         log.error(e)
                         file_name = None
@@ -637,19 +681,19 @@ def instrument_meta(inv,sta, save_response=None):
                         i.response.instrument_sensitivity.input_units if i.response and i.response.instrument_sensitivity else None,
                         i.start_date,
                         i.end_date,
-                        0 if i.end_date else 1, 
+                        1 if in_use(i.end_date) else 0,  # 8: active
                         latitude,
                         longitude,
                         elevation,
                         sampling_rate,
                         paz_det,
-                        f"{STATIC}/{RESPONSE_PATH_URL}{file_name}.jpg" if file_name else None
+                        f"{STATIC}/{RESPONSE_PATH_URL}{file_name}.jpg" if file_name else None,
+                        i.location_code or "",  # 15: location code
                     ]
                     channel_full_data.append(channel_data)
                 except Exception as e:
                     log.info(" ======== error in ========= error : {} , channel : {} , response :{}".format(e, vars(i), vars(i.response) if i.response else None))
 
-    plt.close("all")
     return channel_full_data 
     
 # def instrument_meta(inv, sta, save_response=None):

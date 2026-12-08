@@ -14,7 +14,6 @@ from typing import List
 
 
 
-from schemas.schemas import StasiunBase
 log = logging.getLogger("station_history")
 
 router = APIRouter()
@@ -42,7 +41,7 @@ class TodoRequest(BaseModel):
 
 
 @router.get("/stasiun/{stasiun_code}", status_code=status.HTTP_200_OK)
-async def read_todo(db: db_dependency, stasiun_code:str):
+def read_todo(db: db_dependency, stasiun_code:str):
 
     todo_model = db.query(Stasiun).filter(Stasiun.kode_stasiun == stasiun_code).first()
     
@@ -55,37 +54,34 @@ async def read_todo(db: db_dependency, stasiun_code:str):
 
 
 
-@router.put("/stasiun_location/{stasiun_code}", status_code=status.HTTP_200_OK, response_model=StasiunBase)
-async def updatestationlocation( db: db_dependency,
-                      stasiun_code: str)-> Stasiun:
-    # if user is None:
-    #     raise HTTPException(status_code=401, detail='Authentication Failed')
+# Plain def endpoints run in worker threads, so a slow metadata service does not stop the app.
+# Each ends its read transaction before calling the service (see updatestationhistory).
+
+@router.put("/stasiun_location/{stasiun_code}", status_code=status.HTTP_200_OK)
+def updatestationlocation(db: db_dependency, stasiun_code: str):
     stasiun:Stasiun|None = db.query(Stasiun).filter(Stasiun.kode_stasiun == stasiun_code).first()
-    
     if not stasiun :
         raise HTTPException(status_code=404, detail='Stasiun not found.')
-    
-    
-    log.info("station_data: {}".format(stasiun.__dict__))
-    
-    station_location = get_station_location(stasiun_code)
+    network = stasiun.net
+    db.rollback()
 
-    log.info("station_location: {}".format(station_location))
-    
-    stasiun.lintang = station_location[0]
-    stasiun.bujur = station_location[1]
-    stasiun.elevasi = station_location[2]
-    
-  
-            
-    db.add(stasiun)
-    db.flush()
+    latitude, longitude, elevation = get_station_location(stasiun_code, network)
+    log.info("station_location: {}".format([latitude, longitude, elevation]))
+
+    stasiun = db.query(Stasiun).filter(Stasiun.kode_stasiun == stasiun_code).first()
+    # A value the metadata leaves out keeps the stored one instead of becoming 0.
+    if latitude is not None:
+        stasiun.lintang = latitude
+    if longitude is not None:
+        stasiun.bujur = longitude
+    if elevation is not None:
+        stasiun.elevasi = elevation
     db.commit()
     log.info("station location {} updated".format(stasiun_code))
-    
-    # from pdb import set_trace as sstt
-    # sstt()
-    return stasiun
+    # Plain columns, without the old response model that rejected stored values such as
+    # status "dismantled" after the change was already saved.
+    return {column.name: getattr(stasiun, column.name) for column in Stasiun.__table__.columns}
+
 
 
 
@@ -112,6 +108,9 @@ def update_station_in_db(db: db_dependency, station: SeismicStation):
     stasiun:Stasiun|None = db.query(Stasiun).filter(Stasiun.kode_stasiun == station.station_code).first()
     if stasiun:
         stasiun.digitizer_komunikasi = station.datalogger
+        # Sensor names from the SLMON file (they were dropped before).
+        stasiun.sensor_broadband = station.sensor_bb
+        stasiun.sensor_accelerometer = station.sensor_acc
         db.add(stasiun)
         # db.flush()
         # db.commit()
@@ -125,7 +124,7 @@ def update_station_in_db(db: db_dependency, station: SeismicStation):
     return False
 
 @router.put("/stations/process")
-async def process_stations(db: db_dependency, stations: List[SeismicStation]):
+def process_stations(db: db_dependency, stations: List[SeismicStation]):
     success_stations = []
     failed_stations = []
 
@@ -167,13 +166,7 @@ async def process_stations(db: db_dependency, stations: List[SeismicStation]):
     
 
 @router.put("/stations/status/accelero/{stasiun_code}")
-async def update_status_acc(db: db_dependency,
-                      stasiun_code: str):
-    success_stations = []
-    failed_stations = []
-    stasiun_data = get_station_history(stasiun_code,False)
-    
-    
+def update_status_acc(db: db_dependency, stasiun_code: str):
     stasiun:Stasiun|None = db.query(Stasiun).filter(Stasiun.kode_stasiun == stasiun_code).first()
     if not stasiun:
         return {
@@ -181,26 +174,18 @@ async def update_status_acc(db: db_dependency,
             "status": "not processed",
             "stasiun": stasiun_code,
             }
-        
-    for i in stasiun_data:
-        # sstt()
-        if i[1].startswith("HN") and i[8]:
-            stasiun.accelerometer = "installed"
-            db.add(stasiun)
-            db.commit()
-            return {
-                "message": "accelerometer status updated",
-                "status": "installed",
-                "stasiun": stasiun_code,
-            }
-    
-    stasiun.accelerometer = "not_installed"
-    db.add(stasiun)
+    network = stasiun.net
+    db.rollback()
+
+    stasiun_data = get_station_history(stasiun_code, False, network)
+    # i[1] channel, i[8] active
+    installed = any(i[1].startswith("HN") and i[8] for i in stasiun_data)
+
+    stasiun = db.query(Stasiun).filter(Stasiun.kode_stasiun == stasiun_code).first()
+    stasiun.accelerometer = "installed" if installed else "not_installed"
     db.commit()
     return {
             "message": "accelerometer status updated",
-            "status": "not installed",
+            "status": "installed" if installed else "not installed",
             "stasiun": stasiun_code,
             }
-    
-            

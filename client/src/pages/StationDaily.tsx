@@ -2,162 +2,18 @@ import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import MainLayout from '../layouts/MainLayout';
 import axiosServer from '../utilities/AxiosServer';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
+import { MapContainer, Marker, Popup } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import L from "leaflet";
 import dayjs from "dayjs";
 import { normalizeSiteQuality, getSiteQualityBadgeStyle } from '../utilities/siteQuality';
-
-// Interface untuk data stasiun yang lebih lengkap
-interface StationData {
-  stasiun_id: number;
-  kode_stasiun: string;
-  lintang: number;
-  bujur: number;
-  lokasi: string;
-  provinsi: string;
-  upt_penanggung_jawab: string;
-  jaringan: string;
-  prioritas: string;
-  // Tambahkan properti lain jika dibutuhkan
-}
-
-interface SiteQualityData {
-  code: string;
-  geology: string;
-  vs30: string;
-  photovoltaic: string;
-  hvsr: number;
-  psd: number;
-  score: number;
-  site_quality: string;
-}
-
-// Interface baru untuk data status stasiun
-interface StationStatusData {
-  date: string;
-  code: string;
-  quality_percentage: number;
-  result: string;
-  details: string;
-  network: string;
-  site_quality: string | null;
-  network_group: string;
-  balai: number;
-  upt: string;
-  communication: string;
-  digitizer: string;
-  year: number;
-}
-
-const triangleIcon = (color: string) => L.divIcon({
-  className: "", html: `<div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid ${color};position:relative;"><div style="position:absolute;left:-7px;top:-1px;width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:14px solid #222;z-index:-1;"></div></div>`,
-  iconSize: [14, 14], iconAnchor: [7, 14],
-});
-
-/**
- * Normalizes QC status values from English or raw API format to standardized Indonesian.
- */
-const normalizeStatusResult = (rawResult?: string | null): string => {
-  if (!rawResult || rawResult === "No Data" || rawResult === "Mati") return "Mati";
-  if (rawResult === "Good" || rawResult === "Baik") return "Baik";
-  if (rawResult === "Fair" || rawResult === "Cukup Baik") return "Cukup Baik";
-  if (rawResult === "Poor" || rawResult === "Buruk") return "Buruk";
-  return rawResult;
-};
-
-/**
- * Returns consistent Tailwind style class for status badges matching StationQuality.
- */
-const getStatusBadgeStyle = (result: string): string => {
-  switch (result) {
-    case "Baik":
-      return "bg-green-100 text-green-800";
-    case "Cukup Baik":
-      return "bg-orange-100 text-orange-800";
-    case "Buruk":
-      return "bg-red-100 text-red-800";
-    case "Mati":
-      return "bg-gray-200 text-gray-800";
-    default:
-      return "bg-gray-100 text-gray-700";
-  }
-};
-
-/**
- * Returns map marker pin color matching the active QC status.
- */
-const getMarkerColorByResult = (result?: string | null): string => {
-  const norm = normalizeStatusResult(result);
-  if (norm === "Baik") return "#14b8a6";
-  if (norm === "Cukup Baik") return "#fb923c";
-  if (norm === "Buruk") return "#ef4444";
-  return "#374151"; // Mati / dark slate
-};
-
-function ResetMapView({ center, zoom }: { center: [number, number], zoom: number }) {
-  const map = useMap();
-  useEffect(() => { map.setView(center, zoom); }, [center, zoom]);
-  return null;
-}
-
-const ImageLoader = ({ srcUrl, alt }: { srcUrl: string; alt: string }) => {
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [objectUrl, setObjectUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    setLoading(true);
-    setError(false);
-    setObjectUrl(null);
-    let isMounted = true;
-
-    const fetchImage = async () => {
-      try {
-        const response = await axiosServer.get(srcUrl, {
-          responseType: 'blob',
-        });
-
-        if (isMounted) {
-          const url = URL.createObjectURL(response.data);
-          setObjectUrl(url);
-          setLoading(false);
-        }
-      } catch (err) {
-        if (isMounted) {
-          console.error("Gagal fetch gambar:", err);
-          setError(true);
-          setLoading(false);
-        }
-      }
-    };
-
-    if (srcUrl) {
-      fetchImage();
-    }
-
-    return () => {
-      isMounted = false;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [srcUrl]);
-
-  if (error) return <div className="text-red-500 text-xs p-2">Gagal memuat gambar.</div>;
-  if (loading) return <div className="text-gray-500 text-sm p-2">Memuat gambar...</div>;
-  return objectUrl ? <img src={objectUrl} alt={alt} className="w-full h-full object-contain" /> : null;
-};
-
-// const CHANNELS_FULL = ["SHE", "SHN", "BHZ"];
-const CHANNEL_PRIORITIES = [
-  ["SHE", "SHN", "SHZ"],
-  ["BHE", "BHN", "BHZ"],
-  ["HHE", "HHN", "HHZ"],
-  ["E", "N", "Z"]
-];
-const CHANNELS_API = ["E", "N", "Z"];
+import { triangleIcon } from "../utilities/mapIcons";
+import { type StationData, type SiteQualityData, type StationStatusData } from "../components/station-daily/types";
+import { normalizeStatusResult, getStatusBadgeStyle, getMarkerColorByResult } from "../components/station-daily/status";
+import { ResetMapView } from "../components/station-daily/ResetMapView";
+import { ImageLoader } from "../components/station-daily/ImageLoader";
+import { CHANNEL_PRIORITIES, CHANNELS_API } from "../utilities/channels";
+import { OsmTileLayer } from "../components/map/OsmTileLayer";
+import { StationSelect } from "../components/StationSelect";
 
 const StationDaily = () => {
   let { stationCode } = useParams<{ stationCode: string }>();
@@ -170,23 +26,7 @@ const StationDaily = () => {
   const [tableData, setTableData] = useState<any[]>([]);
   const [loadingTable, setLoadingTable] = useState(false);
   const [siteQualityData, setSiteQualityData] = useState<SiteQualityData | null>(null);
-  const [loadingSiteQuality, setLoadingSiteQuality] = useState(true);
-
-  // // add authorization
-  // const originalList = ['AAFM', 'AAI', 'AAII', 'ABJI', 'ABSM', 'ACBM', 'ACJM', 'ALKI', 'ALTI', 'AMPM']; 
-  // // Normalize the list to a Set of lowercase strings for efficient lookup
-  // const lowercaseSet = new Set(originalList.map(item => item.toLowerCase()));
-
-  // // const wordToCheck = 'Grape';
-  // const lowercaseWord = (stationCode || "").toLowerCase();
-
-  // // Check if the lowercase word is NOT in the set
-  // if (!lowercaseSet.has(lowercaseWord)) {
-  //   console.log(`"${stationCode}" is not in the list.`);
-  //   stationCode = ""
-  // } else {
-  //   console.log(`"${stationCode}" is in the list.`);
-  // }
+  const [, setLoadingSiteQuality] = useState(true);
 
   // State for Station Status table and header summary
   const [allStationsStatus, setAllStationsStatus] = useState<StationStatusData[]>([]);
@@ -253,20 +93,6 @@ const StationDaily = () => {
       });
   }, [stationCode]);
 
-  // useEffect(() => {
-  //   if (!selectedStation || !selectedDate) { setTableData([]); return; }
-  //   setLoadingTable(true);
-  //   axiosServer.get(`/api/qc/data/detail/${selectedStation}/${selectedDate}`).then((res) => {
-  //       const rows = CHANNELS_FULL.map((ch) => {
-  //         const rowData = (res.data || []).find((d: any) => d.channel === ch);
-  //         return { channel: ch, ...rowData };
-  //       });
-  //       setTableData(rows);
-  //     }).catch(() => setTableData([])).finally(() => setLoadingTable(false));
-  // }, [selectedStation, selectedDate]);
-
-
-
   useEffect(() => {
     if (!selectedStation || !selectedDate) { setTableData([]); return; }
     setLoadingTable(true);
@@ -291,39 +117,6 @@ const StationDaily = () => {
     }).catch(() => setTableData([])).finally(() => setLoadingTable(false));
   }, [selectedStation, selectedDate]);
 
-
-
-  // useEffect Baru untuk Get Response API Status
-  // useEffect(() => {
-  //   if (!selectedStation || !selectedDate) { 
-  //       setStationStatusData(null); 
-  //       return; 
-  //   }
-  //   setLoadingStatus(true);
-
-  //   // TODO: GANTI URL "/api/station-status" DENGAN ENDPOINT API ACTUAL KAMU
-  //   axiosServer.get(`/api/qc/summary/${selectedDate}`) 
-  //     .then((res) => {
-  //       const dataArray: StationStatusData[] = res.data || [];
-  //       // Filter array API response mencocokkan "code" dengan selectedStation
-  //       const currentStationStatus = dataArray.find((d) => d.code === selectedStation);
-
-  //       if (currentStationStatus) {
-  //           setStationStatusData(currentStationStatus);
-  //       } else {
-  //           setStationStatusData(null);
-  //       }
-  //     })
-  //     .catch((err) => {
-  //       console.error("Gagal mengambil data status stasiun:", err);
-  //       setStationStatusData(null);
-  //     })
-  //     .finally(() => {
-  //       setLoadingStatus(false);
-  //     });
-  // }, [selectedStation, selectedDate]);
-
-
   // 1. Fetch data dari API HANYA ketika tanggal (selectedDate) berubah
   useEffect(() => {
     if (!selectedDate) {
@@ -332,8 +125,6 @@ const StationDaily = () => {
     }
     setLoadingStatus(true);
 
-    // Pastikan endpoint ini sesuai dengan API kamu yang menerima parameter tanggal
-    // console.log(`/api/qc/summary/${selectedDate}/${selectedStation}`);
     axiosServer.get(`/api/qc/summary/${selectedDate}/${selectedStation}`)
       .then((res) => {
         const dataArray: StationStatusData[] = res.data || [];
@@ -350,8 +141,7 @@ const StationDaily = () => {
 
   useEffect(() => { setSelectedDate(yesterday); }, [selectedStation]);
 
-  const handleStationChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    const newStationCode = event.target.value;
+  const handleStationChange = (newStationCode: string) => {
     if (newStationCode !== stationCode) {
       navigate(`/station-daily/${newStationCode}`);
     }
@@ -409,39 +199,14 @@ const StationDaily = () => {
       <div className="p-2 sm:p-3 space-y-4 bg-gray-50 min-h-screen">
         <header className="flex justify-between items-start mb-2">
           <div className="flex items-center space-x-2">
-            <div
-              aria-hidden
-              className="min-w-[80px] bg-gray-200 text-gray-800 font-bold px-3 py-2 rounded-md text-sm flex items-center justify-center"
-            >
-              Stasiun
-            </div>
-
-            <div className="relative">
-              <select
-                value={selectedStation}
-                onChange={handleStationChange}
-                className="appearance-none min-w-[120px] border border-gray-300 rounded px-3 pr-10 py-2 text-sm text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-              >
-                {stationList.map((station) => (
-                  <option key={station} value={station}>
-                    {station}
-                  </option>
-                ))}
-              </select>
-
-              <div className="pointer-events-none absolute right-2 top-1/2 transform -translate-y-1/2 flex items-center">
-                <span className="w-px h-6 bg-gray-200 mr-2" />
-                <svg
-                  className="w-4 h-4 text-gray-400"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                  aria-hidden="true"
-                >
-                  <path d="M6 8l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </div>
-            </div>
+            <StationSelect
+              label="Stasiun"
+              size="narrow"
+              value={selectedStation}
+              codes={stationList}
+              onSelect={handleStationChange}
+              showLoading={false}
+            />
 
             {/* Daily Quality Summary Badge (replaces Site Quality badge; hidden when loading or empty) */}
             {!loadingStatus && stationStatusData && stationStatusData.result && (
@@ -558,7 +323,7 @@ const StationDaily = () => {
                   style={{ minHeight: 180, height: "100%" }}
                 >
                   <ResetMapView center={[stationMeta.lintang, stationMeta.bujur]} zoom={16} />
-                  <TileLayer attribution='&copy; <a href="https://osm.org/copyright">OSM</a>' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                  <OsmTileLayer />
                   <Marker position={[stationMeta.lintang, stationMeta.bujur]} icon={triangleIcon(getMarkerColorByResult(stationStatusData?.result))}>
                     <Popup><b>Stasiun: {stationMeta.kode_stasiun}</b></Popup>
                   </Marker>
