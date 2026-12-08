@@ -43,6 +43,9 @@ export const API_KEY = process.env.API_KEY;
 
 export const SLMON_URL = process.env.SLMON_URL;
 
+// How long a history refresh may take in history_app: one metadata download and a plot per channel.
+export const HISTORY_APP_TIMEOUT_MS = Number(process.env.HISTORY_APP_TIMEOUT_MS) || 120000;
+
 // Used only by routes/signal.routes.js, separately from API_BASE_URL and API_KEY.
 export const SIGNAL_UPSTREAM = {
   url: process.env.SIGNAL_UPSTREAM_URL,

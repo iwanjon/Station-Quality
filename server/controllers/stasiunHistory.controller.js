@@ -3,14 +3,20 @@ import axios from 'axios';
 import { col, fn } from 'sequelize';
 import { Stasiun, StasiunHistory } from '../models/index.js';
 import logger from '../utils/logger.js';
+import { HISTORY_APP_TIMEOUT_MS } from '../config/env.js';
 import { sendFailure } from '../utils/response.js';
 import { isScalar } from '../utils/validators.js';
+import { inUseValue } from '../services/stationQuery.service.js';
 import { ensureTrailingSlash, ensureCleanStartingSlash } from '../utils/pathHelper.js';
+
+// history_app saves the metadata's start and end dates in UTC, while the connection reads DATETIME
+// as local time. Formatting them in the query keeps them UTC: "2020-01-01T00:00:00Z".
+const utc = (column) => [fn('DATE_FORMAT', col(`stasiun_history.${column}`), '%Y-%m-%dT%H:%i:%sZ'), column];
 
 const HISTORY_COLUMNS = [
   'history_id', 'stasiun_id', [col('station.kode_stasiun'), 'kode_stasiun'], [col('station.net'), 'net'],
-  'channel', 'sensor_name', 'digitizer_name', 'total_gain', 'input_unit', 'sampling_rate',
-  'start_date', 'end_date', 'paz', 'status', 'created_at', 'response_path',
+  'channel', 'location_code', 'sensor_name', 'digitizer_name', 'total_gain', 'input_unit', 'sampling_rate',
+  utc('start_date'), utc('end_date'), 'paz', [inUseValue(), 'status'], 'created_at', 'response_path',
 ];
 
 /**
@@ -25,7 +31,7 @@ const findHistory = ({ where, station } = {}) =>
     where,
     include: [{ model: Stasiun, as: 'station', attributes: [], where: station, required: true }],
     order: [
-      ['status', 'DESC'],
+      [inUseValue(), 'DESC'],
       [fn('TRIM', col('stasiun_history.input_unit')), 'ASC'],
       ['channel', 'ASC'],
     ],
@@ -35,6 +41,20 @@ const findHistory = ({ where, station } = {}) =>
 const handleError = (res, error, message) => {
   logger.error(message, { error: error.message, stack: error.stack });
   return sendFailure(res, 500, message, { error: error.message });
+};
+
+/** A failed call to history_app: 504 when it took too long, otherwise 502 with its reason. */
+const historyAppFailure = (res, error) => {
+  logger.error('history_app request failed', { error: error.message, status: error.response?.status });
+  if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+    return sendFailure(res, 504, `history_app did not answer within ${HISTORY_APP_TIMEOUT_MS / 1000} s`);
+  }
+  if (error.response) {
+    const detail = error.response.data?.detail;
+    const reason = typeof detail === 'string' ? detail : `it answered with status ${error.response.status}`;
+    return sendFailure(res, 502, `history_app: ${reason}`);
+  }
+  return sendFailure(res, 502, 'history_app is not reachable');
 };
 
 export const getStationHistoryByCode = async (req, res) => {
@@ -88,8 +108,17 @@ export const updateStationHistoryById = async (req, res) => {
 
     const serviceUrl = ensureTrailingSlash(process.env.HISTORY_APP)
       + ensureTrailingSlash(process.env.HISTORY_APP_STATION_HISTORY_PATH);
-    const response = await axios.put(serviceUrl + encodeURIComponent(rows[0].kode_stasiun));
-    if (response.status !== 204) throw new Error('invalid response');
+    let response;
+    try {
+      response = await axios.put(serviceUrl + encodeURIComponent(rows[0].kode_stasiun), null, {
+        timeout: HISTORY_APP_TIMEOUT_MS,
+      });
+    } catch (error) {
+      return historyAppFailure(res, error);
+    }
+    if (response.status !== 204) {
+      return sendFailure(res, 502, `history_app: unexpected status ${response.status}`);
+    }
 
     res.json({ success: true, data: rows, message: 'Station history data has been updated' });
   } catch (error) {

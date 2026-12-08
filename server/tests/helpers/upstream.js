@@ -22,7 +22,8 @@ export const SLMON_FEED = { type: 'FeatureCollection', features: [feature('AAI',
 
 /**
  * Starts the fake on a free port. `requests` records what the app asked for.
- * Set `override` to `(req, url) => [status, body] | undefined` to change an answer in one test.
+ * Set `override` to `(req, url) => [status, body] | undefined` to change an answer in one test;
+ * an override returning 'hang' never answers.
  */
 export async function startUpstream() {
   const fake = { requests: [], override: null };
@@ -50,14 +51,19 @@ export async function startUpstream() {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://upstream');
     fake.requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
-    const [status, body, type = 'application/json'] = fake.override?.(req, url) ?? answer(req, url);
+    const reply = fake.override?.(req, url) ?? answer(req, url);
+    if (reply === 'hang') return;
+    const [status, body, type = 'application/json'] = reply;
     res.writeHead(status, { 'content-type': type });
     res.end(body === undefined ? '' : Buffer.isBuffer(body) ? body : JSON.stringify(body));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 
   fake.url = `http://127.0.0.1:${server.address().port}`;
-  fake.close = () => new Promise((resolve) => server.close(resolve));
+  fake.close = () => new Promise((resolve) => {
+    server.closeAllConnections();
+    server.close(resolve);
+  });
   Object.assign(process.env, {
     API_BASE_URL: `${fake.url}/api`,
     SLMON_URL: `${fake.url}/slmon`,

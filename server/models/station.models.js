@@ -20,6 +20,8 @@ export const Stasiun = sequelize.define('stasiun', {
   keterangan: T.TEXT,
   accelerometer: T.STRING(20),
   digitizer_komunikasi: T.TEXT,
+  sensor_broadband: T.STRING(255), // written from the SLMON file by history_app, not editable
+  sensor_accelerometer: T.STRING(255),
   tipe_shelter: T.STRING(10),
   lokasi_shelter: T.STRING(30),
   penjaga_shelter: T.STRING(10),
@@ -31,12 +33,16 @@ export const Stasiun = sequelize.define('stasiun', {
   updated_at: T.DATE,
 }, { tableName: 'stasiun' });
 
-/** Instrument history, written by history_app. A row without `end_date` is still active. */
+/**
+ * Instrument history, written by history_app. A row without `end_date` is still active.
+ * `start_date` and `end_date` hold UTC, unlike the other DATETIME columns (see stasiunHistory.controller.js).
+ */
 export const StasiunHistory = sequelize.define('stasiun_history', {
   history_id: id(),
   stasiun_id: T.INTEGER,
   status: T.TINYINT, // not BOOLEAN: the API answers 0 or 1
   channel: T.STRING(10),
+  location_code: T.STRING(8),
   sensor_name: T.TEXT,
   digitizer_name: T.TEXT,
   total_gain: T.BIGINT,

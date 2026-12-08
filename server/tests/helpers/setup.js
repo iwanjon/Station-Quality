@@ -33,6 +33,7 @@ Object.assign(process.env, {
   SIGNAL_UPSTREAM_TOKEN: 'test-signal-token',
   HISTORY_APP_STATION_HISTORY_PATH: 'stasiun_history',
   HISTORY_APP_FORWARD: 'http://history.example.test',
+  HISTORY_APP_TIMEOUT_MS: '1500',
   // Replaced by the fake upstream once it listens; never the real services.
   API_BASE_URL: 'http://127.0.0.1:1/api',
   SLMON_URL: 'http://127.0.0.1:1/slmon',

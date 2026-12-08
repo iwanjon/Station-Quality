@@ -90,12 +90,14 @@
 import json
 import re
 import os
+import sys
 import argparse
 import requests
 import logging
 from dotenv import load_dotenv
 import __main__
 from external_logger import register_global_exception_handler, setup_logger
+from cron_helpers import request_timeout
 
 # 1. Setup Logger (Module Level)
 setup_logger(name="auto_update_history", log_file="cron_auto_update_history.log")
@@ -137,23 +139,30 @@ def parse_slmon_file(file_path: str) -> list[dict]:
 
     return parsed_data
 
-def send_to_api(api_url: str, data: list[dict]) -> None:
-    """Sends the parsed data to the target API endpoint."""
+def send_to_api(api_url: str, data: list[dict]) -> bool:
+    """Sends the parsed data to the target API endpoint. True when every station was updated."""
     if not data:
         log.warning("No data to send. Skipping API request.")
-        return
+        return False
 
     log.info(f"Successfully parsed {len(data)} stations. Sending to API...")
     
     try:
-        response = requests.put(api_url, json=data)
+        response = requests.put(api_url, json=data, timeout=request_timeout())
         response.raise_for_status()  # Automatically raises an exception for 4xx or 5xx status codes
         
+        result = response.json()
+        log.info(f"Server Response: {json.dumps(result, indent=4)}")
+        # The API answers 200 even when some stations were not found; report those.
+        if result.get("failed_count"):
+            log.error(f"{result['failed_count']} of {len(data)} stations were not updated: {result.get('failures')}")
+            return False
         log.info("Successfully processed by API.")
-        log.info(f"Server Response: {json.dumps(response.json(), indent=4)}")
-            
-    except requests.exceptions.RequestException as e:
+        return True
+
+    except (requests.exceptions.RequestException, ValueError) as e:
         log.error(f"API Request failed: {e}")
+        return False
 
 def main():
     """Main execution flow."""
@@ -177,13 +186,14 @@ def main():
     # Guard clause to ensure env vars exist
     if not file_path or not api_url:
         log.error("FILE_PATH or API_URL missing from .env file.")
-        return
+        return False
 
     # Execute core logic
     data = parse_slmon_file(file_path)
-    send_to_api(api_url, data)
+    ok = send_to_api(api_url, data)
 
     log.info(f"--- Finished running script: {__main__.__file__} ---")
+    return ok
 
 if __name__ == "__main__":
-    main()
+    sys.exit(0 if main() else 1)
