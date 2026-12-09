@@ -1,4 +1,5 @@
 import { STATUS_CONFIG } from "./status";
+import { NO_DATA_LABEL } from "../../utilities/qualityLabels";
 
 export const MapLegend = () => {
   const legendItems = [
@@ -6,6 +7,7 @@ export const MapLegend = () => {
     { label: "Cukup Baik", color: STATUS_CONFIG["Cukup Baik"].color },
     { label: "Buruk", color: STATUS_CONFIG["Buruk"].color },
     { label: "Mati", color: STATUS_CONFIG["Mati"].color },
+    { label: NO_DATA_LABEL, color: STATUS_CONFIG[NO_DATA_LABEL].color },
   ];
 
   return (

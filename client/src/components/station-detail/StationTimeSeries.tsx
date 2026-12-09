@@ -43,6 +43,8 @@ const getStatusColor = (status: string) => {
       return "bg-yellow-400 text-black";
     case "Poor":
       return "bg-red-500 text-white";
+    case "Off":
+      return "bg-gray-700 text-white";
     case "No Data":
       return "bg-gray-400 text-white";
     default:

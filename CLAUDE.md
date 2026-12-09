@@ -11,7 +11,10 @@ response history, and per-station documents and photos.
 Domain terms (kept in Indonesian in code and schema): `stasiun` station, `kode_stasiun` station
 code, `jaringan` network group, `net` FDSN network (`IA`, `II`), `provinsi` province, `upt`
 operating unit responsible for stations, `lintang`/`bujur`/`elevasi` lat/lon/elevation.
-Quality results from the upstream API are `Baik` / `Cukup Baik` / `Buruk`.
+Quality results from the upstream API are `Baik` / `Cukup Baik` / `Buruk` / `Mati` (score 0; the
+API gives Baik only above 90). A station missing from a day's summary has no result: show it as
+"no data" (`NO_DATA_LABEL` "Tidak Ada Data"), never as Mati. Indonesian pages show `Mati` and
+"Tidak Ada Data"; the English Dashboard shows "Off" and "No Data" (`utilities/qualityLabels.ts`).
 Station `status` is `aktif`, `nonaktif` or `dismantled`.
 
 ## Layout

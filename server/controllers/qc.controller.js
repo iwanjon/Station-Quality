@@ -6,7 +6,8 @@ import { fetchQCDetail, fetchQCSummary, fetchQCSiteDetail } from '../services/ex
 const HOUR = 3600;
 const DAY = 86400;
 const LOOKBACK_DAYS = [1, 2, 3, 4, 5, 6, 7]; // yesterday back to a week ago
-const RESULT_LABELS = new Map([['Baik', 'Good'], ['Cukup Baik', 'Fair'], ['Buruk', 'Poor']]);
+// Upstream `result` -> label. Mati (score 0) is Off; a station missing from the day is No Data.
+const RESULT_LABELS = new Map([['Baik', 'Good'], ['Cukup Baik', 'Fair'], ['Buruk', 'Poor'], ['Mati', 'Off']]);
 
 const daysAgo = (days) => dayjs().subtract(days, 'day');
 const apiDate = (days) => daysAgo(days).format('YYYY-MM-DD');
@@ -36,7 +37,7 @@ export const getSiteDetail = async (req, res) => {
   }
 };
 
-/** Good, Fair, Poor or No Data for each of the last seven days, oldest first. */
+/** Good, Fair, Poor, Off or No Data for each of the last seven days, oldest first. */
 export const getSevenDaySummary = async (req, res) => {
   const { stationCode } = req.params;
   try {

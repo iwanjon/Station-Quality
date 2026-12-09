@@ -12,13 +12,15 @@ const styleMap: Record<string, string> = {
   Baik: "bg-green-100 text-green-700",
   "Cukup Baik": "bg-orange-100 text-orange-800",
   Buruk: "bg-red-100 text-red-800",
-  Mati: "bg-gray-200 text-gray-800",
+  Mati: "bg-gray-700 text-white",
+  "Tidak Ada Data": "bg-gray-100 text-gray-500",
 
   // English fallback
   Good: "bg-green-100 text-green-700",
   Fair: "bg-orange-100 text-orange-800",
   Poor: "bg-red-100 text-red-800",
-  "No Data": "bg-gray-200 text-gray-800",
+  Off: "bg-gray-700 text-white",
+  "No Data": "bg-gray-100 text-gray-500",
 };
 
 const StatusBadge: React.FC<Props> = ({ value }) => (

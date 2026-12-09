@@ -393,12 +393,10 @@ const StationDaily = () => {
                       {stationStatusData.quality_percentage}%
                     </td>
                     <td className="border border-gray-300 p-2 text-sm">
+                      {/* Same colours as the badge above (station-daily/status.ts) */}
                       <span className={
                         `px-2 py-1 rounded text-xs font-semibold whitespace-nowrap ` +
-                        (normalizeStatusResult(stationStatusData.result) === 'Mati' ? 'bg-red-100 text-red-800' :
-                          normalizeStatusResult(stationStatusData.result) === 'Buruk' ? 'bg-orange-100 text-orange-800' :
-                            normalizeStatusResult(stationStatusData.result) === 'Cukup Baik' ? 'bg-yellow-100 text-yellow-800' :
-                              'bg-green-100 text-green-800')
+                        getStatusBadgeStyle(normalizeStatusResult(stationStatusData.result))
                       }>
                         {normalizeStatusResult(stationStatusData.result)}
                       </span>

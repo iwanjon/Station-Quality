@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import { Doughnut } from "react-chartjs-2";
 import { type StationDataComplete } from "./types";
 import { STATUS_CONFIG } from "./status";
+import { NO_DATA_LABEL } from "../../utilities/qualityLabels";
 
 // [FIXED COMPONENT]
 // 1. Added useMemo for 'dataForChart' to stabilize the object reference.
@@ -15,6 +16,7 @@ export const QualityDonutChart = ({ data }: { data: StationDataComplete[] }) => 
       "CUKUP BAIK": { count: 0, color: STATUS_CONFIG["Cukup Baik"].color },
       "BURUK": { count: 0, color: STATUS_CONFIG["Buruk"].color },
       "MATI": { count: 0, color: STATUS_CONFIG["Mati"].color },
+      [NO_DATA_LABEL.toUpperCase()]: { count: 0, color: STATUS_CONFIG[NO_DATA_LABEL].color },
     };
 
     if (!data) return [];
@@ -24,10 +26,14 @@ export const QualityDonutChart = ({ data }: { data: StationDataComplete[] }) => 
       if (r === "Baik") categories["BAIK"].count++;
       else if (r === "Cukup Baik") categories["CUKUP BAIK"].count++;
       else if (r === "Buruk") categories["BURUK"].count++;
-      else categories["MATI"].count++;
+      else if (r === "Mati") categories["MATI"].count++;
+      else categories[NO_DATA_LABEL.toUpperCase()].count++;
     });
 
-    return Object.entries(categories).map(([label, { count, color }]) => ({
+    // "Tidak Ada Data" is listed only when some station has no result, as on most days there is none.
+    return Object.entries(categories)
+      .filter(([label, { count }]) => count > 0 || label !== NO_DATA_LABEL.toUpperCase())
+      .map(([label, { count, color }]) => ({
       label: `${label} (${count})`,
       count,
       color,

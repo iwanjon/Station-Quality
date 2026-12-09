@@ -178,6 +178,20 @@ describe('station data', () => {
       }
     });
 
+    test('the 7-day quality says Off for Mati and No Data only for a missing station', async () => {
+      app.upstream.override = (req, url) =>
+        url.pathname.startsWith('/api/qc/data/summary/') ? [200, [{ code: 'AAI', result: 'Mati' }]] : undefined;
+      try {
+        const dead = (await app.staff.get('/api/qc/summary/7days/AAI')).body;
+        assert.equal(dead.length, 7);
+        assert.ok(dead.every((day) => day.status === 'Off'), JSON.stringify(dead));
+        const missing = (await app.staff.get('/api/qc/summary/7days/BBB')).body;
+        assert.ok(missing.every((day) => day.status === 'No Data'), JSON.stringify(missing));
+      } finally {
+        app.upstream.override = null;
+      }
+    });
+
     test('images', async () => {
       for (const [client, url] of [
         [app.anonymous, '/api/image/public/data/psd/2026-01-01/AAI/SHZ'],

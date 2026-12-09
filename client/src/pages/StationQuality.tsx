@@ -17,6 +17,7 @@ import { triangleIcon } from "../utilities/mapIcons";
 import { MapResizeHandler } from "../components/map/MapResizeHandler";
 import { type QCSummary, type StationDataComplete, type StationMetadata } from "../components/station-quality/types";
 import { getColorByResult } from "../components/station-quality/status";
+import { NO_DATA_LABEL } from "../utilities/qualityLabels";
 import { MapLegend } from "../components/station-quality/MapLegend";
 import { QualityDonutChart } from "../components/station-quality/QualityDonutChart";
 import { downloadCsv } from "../utilities/download";
@@ -105,7 +106,7 @@ const StationQuality = () => {
     }
   }, [stationData]);
 
-  // --- CORE DATA MERGING (Standardized to Indonesian, No Data -> Mati) ---
+  // --- CORE DATA MERGING (Indonesian; a station without a result is NO_DATA_LABEL, not Mati) ---
   const allMergedData = useMemo<StationDataComplete[]>(() => {
     if (stationData.length === 0) return [];
 
@@ -117,9 +118,9 @@ const StationQuality = () => {
       // Map Site Quality values from English to standardized Indonesian
       const siteQ = SITE_QUALITY_MAP[rawSiteQ] || rawSiteQ || "-";
 
-      const rawResult = summary ? summary.result : (station.result || "Mati");
-      // Map empty or "No Data" status to "Mati"
-      const mappedResult = (!rawResult || rawResult === "No Data") ? "Mati" : rawResult;
+      const rawResult = summary ? summary.result : station.result;
+      // Mati comes from the API (score 0). A missing result is no data: the station may be fine.
+      const mappedResult = (!rawResult || rawResult === "No Data") ? NO_DATA_LABEL : rawResult;
 
       return {
         ...station,
@@ -242,12 +243,7 @@ const StationQuality = () => {
       size: 140,
       cell: ({ row }) => {
         const result = row.original.result;
-        let label = "Mati";
-        if (result === "Baik") label = "Baik";
-        else if (result === "Cukup Baik") label = "Cukup Baik";
-        else if (result === "Buruk") label = "Buruk";
-        else if (result === "Mati" || result === "No Data" || !result) label = "Mati";
-        else label = result;
+        const label = !result || result === "No Data" ? NO_DATA_LABEL : result;
 
         return (
           <div className="flex flex-col justify-center">
