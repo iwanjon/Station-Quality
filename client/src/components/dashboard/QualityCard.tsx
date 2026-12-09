@@ -3,7 +3,7 @@ import dayjs from "dayjs";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { Link } from "react-router-dom";
 import { InfoCard } from "./InfoCard";
-import { QUALITY_CATEGORIES } from "./qualityCategory";
+import { QUALITY_CATEGORIES, NO_QUALITY_DATA } from "./qualityCategory";
 
 export const QualityCard = memo(({
   qualityPieData,
@@ -31,7 +31,7 @@ export const QualityCard = memo(({
                 margin={{ top: 12, right: 12, bottom: 12, left: 12 }}
               >
                 <Pie
-                  data={qualityPieData}
+                  data={qualityPieData.filter((entry) => entry.value > 0)}
                   dataKey="value"
                   nameKey="name"
                   cx="50%"
@@ -44,7 +44,7 @@ export const QualityCard = memo(({
                     if (slice?.name !== undefined) onSelect?.(String(slice.name));
                   }}
                 >
-                  {qualityPieData.map((entry, idx) => (
+                  {qualityPieData.filter((entry) => entry.value > 0).map((entry, idx) => (
                     <Cell
                       key={`cell-q-${idx}`}
                       fill={
@@ -67,6 +67,8 @@ export const QualityCard = memo(({
                 qualityPieData.find(
                   (entry) => entry.name === item.key
                 )?.value ?? 0;
+              // Every active station normally has a result, so "No Data" is listed only when it occurs.
+              if (item.key === NO_QUALITY_DATA && count === 0) return null;
               const isSelected = selected === item.key;
 
               return (

@@ -422,6 +422,8 @@ own purple band and is not OFF.
   seismometer only. A switch chooses whose latency is shown: seismometer (feed channels 1-3) or
   accelerometer (4-6).
 - Clicking a pie slice or legend row filters the table. The CSV export has the rows listed.
+- The quality and availability cards list "No Data" only when some station has none (none did
+  from 2026-11-09 to 2026-12-08). Stations without data are still counted, so the totals stay complete.
 - The last good SLMON answer is kept in memory and in `localStorage` (`utilities/slmonSnapshot.ts`).
   It is dimmed after 5 minutes and shown as unknown after 30. The page also reads `stale` and
   `age_seconds` from the answer; a server that does not send them is treated as fresh.

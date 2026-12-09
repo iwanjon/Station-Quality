@@ -81,6 +81,8 @@ export const AvailabilityCard = memo(({
                 availabilityPieData.find(
                   (entry) => entry.name === item.key
                 )?.value ?? 0;
+              // Every active station normally has a value, so "No Data" is listed only when it occurs.
+              if (item.key === NO_DATA_RANGE.key && count === 0) return null;
               const isSelected = selected === item.key;
 
               return (
