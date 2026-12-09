@@ -6,7 +6,7 @@ import { PNG } from '../helpers/upstream.js';
 const COLUMNS = [
   'stasiun_id', 'net', 'kode_stasiun', 'lintang', 'bujur', 'elevasi', 'lokasi', 'provinsi', 'provinsi_id',
   'upt_penanggung_jawab', 'upt_id', 'status', 'tahun_instalasi', 'jaringan', 'jaringan_id', 'prioritas',
-  'keterangan', 'accelerometer', 'digitizer_komunikasi', 'tipe_shelter', 'lokasi_shelter', 'penjaga_shelter',
+  'keterangan', 'accelerometer', 'digitizer_komunikasi', 'sensor_broadband', 'sensor_accelerometer', 'tipe_shelter', 'lokasi_shelter', 'penjaga_shelter',
   'kondisi_shelter', 'assets_shelter', 'access_shelter', 'photo_shelter', 'penggantian_terakhir_alat', 'updated_at',
 ];
 
@@ -49,6 +49,15 @@ describe('stations', () => {
       assert.equal(row.seismometer, 'new');
       assert.equal(row.accelerometer, 'acc');
       assert.equal(row.status_accelerometer, 'installed');
+    });
+
+    test('a row with a future end date is still in use', async () => {
+      const { stasiun_id } = await station('AAI');
+      await app.models.StasiunHistory.bulkCreate([
+        { stasiun_id, channel: 'BHZ', sensor_name: 'planned removal', start_date: '2025-01-01', end_date: '2999-01-01' },
+      ]);
+      const row = (await app.anonymous.get('/api/stasiun/public/sensor')).body.find((s) => s.kode_stasiun === 'AAI');
+      assert.equal(row.seismometer, 'planned removal');
     });
 
     test('the seismometer is shown as name and model', async () => {

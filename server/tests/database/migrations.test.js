@@ -26,7 +26,7 @@ describe('database migrations', () => {
 
   test('an empty database gets every table', async () => {
     const applied = await migrate();
-    assert.deepEqual(applied.map((m) => m.name), ['001-baseline.js', '002-documents.js', '003-query-indexes.js', '004-document-permissions.js']);
+    assert.deepEqual(applied.map((m) => m.name), ['001-baseline.js', '002-documents.js', '003-query-indexes.js', '004-document-permissions.js', '005-history-location-code.js', '006-slmon-sensors.js']);
     for (const model of Object.values(models.sequelize.models)) {
       assert.ok((await tables()).includes(String(model.getTableName()).toLowerCase()), model.name);
     }
@@ -115,6 +115,7 @@ describe('database migrations', () => {
     assert.ok(!(await indexNames('latency_history')).includes('idx_latency_history_recorded_at'));
     await migrator.up();
     assert.ok((await indexNames('latency_history')).includes('idx_latency_history_recorded_at'));
+    assert.ok('location_code' in (await queryInterface.describeTable('stasiun_history')));
   });
 
   test('the document permissions exist after migrating, once', async () => {

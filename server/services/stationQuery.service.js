@@ -1,7 +1,14 @@
 // Station reads shared by several endpoints.
-import { Op, col, json } from 'sequelize';
+import { Op, col, fn, json, literal } from 'sequelize';
 import { Stasiun, StasiunHistory, Provinsi, Upt, Jaringan } from '../models/index.js';
 import { describeSensor, sensorLabel } from '../utils/sensorLabel.js';
+
+// A history row is in use while its end date is empty or still ahead. Dates are stored in UTC, and
+// metadata may announce a planned removal with a future end date.
+export const IN_USE = { [Op.or]: [{ end_date: null }, { end_date: { [Op.gt]: fn('UTC_TIMESTAMP') } }] };
+/** The same rule as a 0/1 value, so the answer stays right after a future end date has passed. */
+export const inUseValue = () =>
+  literal('(`stasiun_history`.`end_date` IS NULL OR `stasiun_history`.`end_date` > UTC_TIMESTAMP())');
 
 const REFERENCE_INCLUDES = [
   { model: Jaringan, as: 'jaringanRef', attributes: [] },
@@ -24,6 +31,7 @@ const stationAttributes = ({ withIds = true, accelerometerAlias = 'accelerometer
     'status', 'tahun_instalasi',
     [col('jaringanRef.nama_jaringan'), 'jaringan'], ...idColumn('jaringan_id'),
     'prioritas', 'keterangan', ['accelerometer', accelerometerAlias], 'digitizer_komunikasi',
+    'sensor_broadband', 'sensor_accelerometer',
     'tipe_shelter', 'lokasi_shelter', 'penjaga_shelter', 'kondisi_shelter', 'assets_shelter',
     'access_shelter', 'photo_shelter', 'penggantian_terakhir_alat', 'updated_at',
   ];
@@ -43,7 +51,7 @@ export const findStationByCode = async (code, columns) =>
 const latestSensors = async (channels) => {
   const rows = await StasiunHistory.findAll({
     attributes: ['stasiun_id', 'sensor_name'],
-    where: { channel: { [Op.in]: channels }, end_date: null },
+    where: { channel: { [Op.in]: channels }, ...IN_USE },
     order: [['start_date', 'DESC'], ['history_id', 'DESC']],
     raw: true,
   });
@@ -68,7 +76,7 @@ const activeSeismometers = async () => {
       'sensor_name',
       [json('paz.name'), 'response_name'], // that one value, not the whole response
     ],
-    where: { channel: { [Op.in]: ['shz', 'bhz'] }, end_date: null },
+    where: { channel: { [Op.in]: ['shz', 'bhz'] }, ...IN_USE },
     order: [['start_date', 'DESC'], ['history_id', 'DESC']],
     raw: true,
   });

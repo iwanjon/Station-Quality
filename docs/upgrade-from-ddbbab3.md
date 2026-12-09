@@ -132,8 +132,10 @@ Downtime starts here. The database keeps running.
 pm2 stop web-server scheduler
 ```
 
-With `systemd`: `sudo systemctl stop your-service`. `history_app` may keep running; its code did not
-change.
+With `systemd`: `sudo systemctl stop your-service`.
+
+**Stop `history_app` too** (`sudo systemctl stop history_app.service`), and pause its cron jobs. Left
+running, it can deadlock with the migration and block both. Start it again in B8.
 
 ### B5. Get the new code
 
@@ -206,7 +208,8 @@ pm2 logs web-server --lines 50 --nostream
 pm2 save
 ```
 
-With `systemd`: `sudo systemctl start your-service`. Start the scheduler the way it ran before.
+With `systemd`: `sudo systemctl start your-service`. Start `history_app`, its cron jobs and the
+scheduler the way they ran before.
 
 ### B9. Accounts and permissions
 

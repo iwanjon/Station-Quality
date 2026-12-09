@@ -23,7 +23,7 @@ still matters. The Django admin is **out of scope until the owner says otherwise
 |---|---|---|
 | `client/` | React 19, TypeScript, Vite 7, Tailwind 4 | 5173 |
 | `server/` | Express 5 API (ESM), MySQL through Sequelize 6, Redis, PM2 scheduler | 5000 |
-| `history_app/` | FastAPI service: station inventory from BMKG FDSN via ObsPy | 8000 |
+| `history_app/` | FastAPI service: station metadata files from BMKG (`INV_URL`) via ObsPy | 8000 |
 | `privat_dashboard/adminpanel/` | Django admin over the same MySQL schema (skip for now) | |
 | root `*.py`, `test_station.csv` | One-off import helpers and a CSV import sample | |
 
@@ -31,7 +31,7 @@ still matters. The Django admin is **out of scope until the owner says otherwise
 browser -> client -> server (Express) -> MySQL, Redis
                           |-> QC API (API_BASE_URL): QC detail/summary, availability, latency, PSD/signal images
                           |-> SLMON JSON feed (SLMON_URL)
-                          '-> history_app -> BMKG FDSN (geof.bmkg.go.id), writes stasiun_history + response plots
+                          '-> history_app -> BMKG metadata files (INV_URL), writes stasiun_history + response plots
 ```
 
 The sidebar also links to two separate apps (equipment inventory, waveform viewer) through
@@ -75,7 +75,8 @@ Open http://localhost:5173. Health checks: `http://localhost:8000/healthy` and
 - **Large responses stall through the dev proxy.** Dashboard, availability and other pages can sit
   loading forever. Cause: on this PC, a large localhost response sent with `Connection: close`
   never delivers its last few KB. It reproduces with a bare Python or Node server (Node 22 and 24),
-  so it is not project code. AVG Antivirus is installed and is the first suspect (unconfirmed).
+  so it is not project code. AVG Antivirus is installed and is the first suspect (unconfirmed). It also
+  replaces HTTPS certificates, so Python `https` calls fail here with `CERTIFICATE_VERIFY_FAILED`.
   Keep-alive requests never stalled. Workaround, tested as a runtime override but **not yet applied**
   to `vite.config.ts`:
 
@@ -170,8 +171,10 @@ See "Docker caveats" before relying on it.
 
 ## Test status (2026-11-28)
 
-`server/` has a test suite (`server/tests/`, `node:test`). `client/` and `history_app/` have none;
-their results below come from temporary scripts that are not committed.
+`server/` has a test suite (`server/tests/`, `node:test`). `history_app/tests` (pytest, 2026-12-07)
+runs the endpoints on a temporary SQLite database with a fake BMKG: from `history_app/`,
+`python -m pytest tests` in `py313`. `client/` has none; results below without a suite come from
+temporary scripts that are not committed.
 
 **ORM migration (2026-11-29).** All server SQL was replaced by Sequelize. Old and new servers were
 compared on a copy of the real data (182 requests, the scheduled tasks and the admin script): the
@@ -190,7 +193,7 @@ Earlier results (2026-11-28, before the ORM migration):
 | Area | Result |
 |---|---|
 | `history_app` reads, `/stations/process` | Work |
-| `history_app` history upsert (sample inventory in place of FDSN) | Works; a second run adds no duplicates |
+| `history_app` history upsert (sample inventory in place of FDSN) | Works; a second run adds duplicates only for some start dates (H2 in `docs/next-fixes.md`) |
 | History update, location and accelerometer refresh with live FDSN | **Fail**: BMKG returns HTTP 523 (origin unreachable) and redirects http to https |
 | Client routes in headless Edge, login and logout | All routes render; data pages can stall on the dev proxy (see above) |
 | `npm run build` (`tsc -b && vite build`) | Works since the client refactor (it failed on 38 type errors before) |
@@ -225,9 +228,9 @@ in `.env.example`; keep only placeholders in those.
 
 | File | Keys |
 |---|---|
-| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN` |
+| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN`, `HISTORY_APP_TIMEOUT_MS` |
 | `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL` |
-| `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, plus the filler script URLs |
+| `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, optional `INV_TIMEOUT`, `INV_RETRIES`, `INV_RETRY_DELAY`, plus the filler script URLs and the script settings `CRON_REQUEST_TIMEOUT` (300 s), `CRON_STATION_STATUSES` (`aktif`; `all` for every station) |
 | `privat_dashboard/adminpanel/.env` | `DEBUG`, `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS` |
 
 Local `HISTORY_APP` and `HISTORY_APP_FORWARD` are `http://localhost:8000`, and
@@ -433,26 +436,57 @@ plus `/static`; health check is `/healthy` (its `Root error` log line is deliber
 and plotting live in `core/save_to_db.py`. It has **no authentication**.
 
 History refresh: client -> `PUT /api/station-history/station/:stasiunId` -> FastAPI
-`PUT /stasiun_history/{code}` (204) -> FDSN fetch -> one JPG response plot per channel in
-`static/public/response/` -> upsert keyed on station, channel, sensor, digitizer, start date.
+`PUT /stasiun_history/{code}` (204) -> metadata file from `INV_URL` -> one JPG response plot per channel in
+`static/public/response/` -> upsert keyed on station, channel, location code, sensor, digitizer and
+start date (rounded to the second as MySQL stores it), all in one transaction; the station's rows the
+metadata no longer lists are removed. Metadata dates are UTC: the server formats them as
+`...Z` in the query, the page shows them as UTC. An unreachable metadata server answers 502, an unknown station 400.
 `GET /api/station-history/:historyId/response` returns `HISTORY_APP_FORWARD` + `response_path`.
+
+**What it shares with the other apps** (tested together on 2026-12-03; problems H1-H12 are in
+`docs/next-fixes.md`):
+
+| `history_app` writes | Trigger | Read by |
+|---|---|---|
+| `stasiun_history` rows | Update button on Station History, or `station_history_filler.py` | Station History page, station detail, seismometer and accelerometer columns |
+| `static/public/response/*.jpg` | same | "View Image", through `HISTORY_APP_FORWARD` (must be reachable by the browser) |
+| `stasiun.accelerometer` | `station_update_accelero.py` | Accelerometer status, filters |
+| `stasiun.lintang/bujur/elevasi` | `station_location_correction.py` | All station maps except the Dashboard map (SLMON) |
+| `stasiun.digitizer_komunikasi` | `update_slmon_digitizer.py` | Digi/Comm column |
+
+The last three overwrite what users enter on the Station Information form. The scripts list stations
+through the anonymous `GET /api/stasiun/public` (`GET_STATIONS_PATH`). They share
+`cron_helpers.py`, check every answer and exit with status 1 when anything failed. The SLMON script
+also saves sensor names into `stasiun.sensor_broadband`/`sensor_accelerometer`.
+**Stop `history_app` before any schema change** (H1). All schema changes belong in
+`server/migrations`; `history_app` and Django only mirror the tables.
 
 - **Data-loss trap:** if `INV_URL` differs from the row in `metadata_XML_path`, the next history
   PUT **deletes all `stasiun_history` rows for every station** and all response images. Check that
   they match before triggering an update, especially after switching databases.
-- `INV_URL` is no longer used to fetch (its server answered on 2026-11-29 with per-station SeisComP
-  XML, which includes sensor manufacturer and model). `download_inventory_from_api` hardcodes the FDSN client
-  (`http://geof.bmkg.go.id`) and network `IA`, so `II` stations are not found. When the service is
-  unreachable the location and accelerometer endpoints return an unhandled 500.
-- `instrument_meta` returns positional lists; callers index them (`i[1]` channel, `i[8]` active).
+- **Metadata source: `INV_URL`** (2026-12-08, owner's choice), the per-station SeisComP XML files
+  `http://202.90.198.40/sismon-seismic/inventory/IA.{station_code}.xml`. The code reads its
+  `IA.{station_code}` part as the station's own network (II KAPI -> `II.KAPI.xml`) without changing the
+  setting. The server answers an unknown station with a redirect to its dashboard, so redirects are not
+  followed and mean "no such station" (400); a page that is not metadata answers 502. `INV_TIMEOUT`
+  (30 s), `INV_RETRIES` (1), `INV_RETRY_DELAY` (5 s). The existing history was built from these files:
+  updating AAI, BATI and LUJI on a copy gave exactly the stored rows (BATI's duplicates removed).
+  The FDSN client (`FDSN_URL`, geof.bmkg.go.id, down with HTTP 523 since 2026-11) was removed.
+- The total gain is the overall sensitivity stated in the metadata; the product of the stage gains is
+  only the fallback (ObsPy counts the datalogger gain twice in KAPI's file, 3e15 instead of 1.8e9).
+  Sensor names are partly SeisComP ids (`Sensor/2020...`), as in the stored rows.
+- An instrument is in use while its end date is empty or in the future (planned removal): history_app
+  sets `status` that way, and the server computes `status` and the sensor columns from `end_date`.
+  The `INV_URL` renewal and the missing login are kept by the owner's choice (2026-12-07).
+- `instrument_meta` returns positional lists; callers index them (`i[1]` channel, `i[8]` active,
+  `i[15]` location code).
   It plots with ObsPy's own `Response.plot`; the `Custome_Response` subclass is unused.
-- A channel with no response stages raises outside any `try` and fails the whole station update.
-  `get_station_location` substitutes `0` for missing coordinates, which then get saved.
-- No Matplotlib backend is set. Plotting off the main thread on Windows printed Tk
-  "main thread is not in main loop" errors under the test client; `matplotlib.use("Agg")` would
-  avoid Tk.
-- Endpoints are `async` but do blocking network, plotting and DB work.
-- `alembic/` is stale (imports a `TodoApp` package). Do not use it.
+- A channel without response stages is saved without gain or plot. Coordinates the metadata leaves
+  out keep their stored values.
+- Endpoints are plain `def` so they run in worker threads: they wait on the metadata server and the database, and as
+  `async def` they froze the worker and could deadlock with a schema change (H1). Each ends its read
+  transaction before fetching metadata. Keep it that way. Matplotlib uses `Agg`; plots run under
+  `PLOT_LOCK` because pyplot is not thread safe.
 - `ignore/` and `test/` are untracked scratch areas.
 
 ## Database
@@ -463,7 +497,7 @@ Django (`db_manager/models.py`, `managed = False`) mirror it by hand and have dr
 when a column changes. See `server/DATABASE.md`.
 
 Tables: `provinsi`, `upt`, `jaringan`, `stasiun`, `stasiun_history` (active when `end_date` is
-null), `availability`, `latency_history`, `metadata_XML_path`, `documents`, `roles`,
+null or in the future), `availability`, `latency_history`, `metadata_XML_path`, `documents`, `roles`,
 `permissions`, `role_permissions`, `users` (bcrypt), `refresh_tokens` (login sessions), `migrations`,
 `seeders`, plus Django's `auth_*`/`django_*`.
 
@@ -472,9 +506,9 @@ Snapshot of `station_quality_control_25_06_2026` (recheck before relying on it):
 2026-06-23, 137,000 latency rows to 2026-06-24, one user, no `role_permissions`. 14 stations lack a
 network group or UPT. `digitizer_komunikasi` holds free-text equipment names.
 
-**The local database has not been migrated yet.** It matches `001-baseline`; `npm run migrate`
-adds `documents`, two indexes, three document permissions and the `SequelizeMeta` table. Until then the document endpoints
-answer 500. The old `migrations` and `seeders` tables are unused.
+**The local database is fully migrated** (001-006 in `SequelizeMeta`, checked 2026-12-08): it has
+`documents`, `stasiun_history.location_code` and `stasiun.sensor_broadband`/`sensor_accelerometer`.
+The old `migrations` and `seeders` tables are unused.
 
 Other dated copies on this machine (`..._22_06_2026`, `..._30_03_2026`) are not in use.
 `stas_dummy` belongs to the tests.
