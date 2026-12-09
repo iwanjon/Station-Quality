@@ -1,3 +1,5 @@
+import { findAvailabilityRange } from "../../utilities/availability";
+
 // Helper function for full-cell heatmap background and high-contrast typography
 export interface HeatmapCellProps {
   bgClass: string;
@@ -23,33 +25,13 @@ export function getHeatmapCellProps(
     ? `${value.toFixed(2)}%`
     : `${Math.floor(value)}%`;
 
-  if (value >= 97) {
-    return {
-      bgClass: "bg-green-600",
-      textClass: "text-white font-semibold",
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Sangat Baik)`,
-    };
-  } else if (value >= 90) {
-    return {
-      bgClass: "bg-yellow-400",
-      textClass: "text-gray-900 font-bold", // High-contrast dark text on yellow
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Baik)`,
-    };
-  } else if (value >= 50) {
-    return {
-      bgClass: "bg-orange-500",
-      textClass: "text-white font-semibold",
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Kurang Baik)`,
-    };
-  } else {
-    return {
-      bgClass: "bg-red-500",
-      textClass: "text-white font-semibold",
-      label: displayLabel,
-      tooltipText: `${value.toFixed(2)}% (Buruk)`,
-    };
-  }
+  // The bands and their colours are defined once, in utilities/availability.ts.
+  const range = findAvailabilityRange(value);
+
+  return {
+    bgClass: range.cellColor,
+    textClass: range.cellText,
+    label: displayLabel,
+    tooltipText: `${value.toFixed(2)}% (${range.quality})`,
+  };
 }

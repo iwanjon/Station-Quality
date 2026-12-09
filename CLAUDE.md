@@ -384,7 +384,7 @@ shows as a plain text box. Station Availability defaults to last month through t
 
 | Route | Page | Main data |
 |---|---|---|
-| `/` | Dashboard | anonymous endpoints: yesterday's QC and availability, stations, SLMON (polled every 30s) |
+| `/` | Dashboard | anonymous endpoints: yesterday's QC and availability, stations, SLMON (polled every 30s, or 10s after a failure) |
 | `/station-quality` | StationQuality | active stations, QC summary, site detail (one request per station) |
 | `/station-availability[/:stationCode]` | StationAvailability(Detail) | `/api/availability` (a 12-month range takes tens of seconds upstream) |
 | `/station-map` | StationMap | stations with sensors, CSV template and import |
@@ -406,9 +406,25 @@ Unfinished or disabled features:
 - Location and shelter editing exist in `StationMapDetail`/`EditStationModal` but no button opens
   them. The SC3ML and FDSNXML buttons only show an alert.
 
-Availability colour bands differ by page: Dashboard uses over 97 / 90-97 / 1-89 / 0; the
-availability pages use 97+ / 90-97 / 50-89 / under 50. Latency "OFF" is 30 minutes or more on the
-Dashboard map and 1 day or more in `/api/latency/history/7days`.
+**Colour bands** are defined once; do not repeat the numbers or colours in a page. Availability
+(97+ / 90-97 / 50-89 / under 50, plus "No Data" on the Dashboard) is in `utilities/availability.ts`,
+latency in `utilities/latency.ts`, Dashboard quality in `components/dashboard/qualityCategory.ts`,
+and the palette in `utilities/statusColors.ts`. Latency "OFF" is 30 minutes or more on the Dashboard
+and 1 day or more in `/api/latency/history/7days`. A negative latency (station clock ahead) has its
+own purple band and is not OFF.
+
+**Dashboard.** It lists `aktif` stations only.
+
+- Latency is live and comes from SLMON; availability and quality are for yesterday and cover the
+  seismometer only. A switch chooses whose latency is shown: seismometer (feed channels 1-3) or
+  accelerometer (4-6).
+- Clicking a pie slice or legend row filters the table. The CSV export has the rows listed.
+- The last good SLMON answer is kept in memory and in `localStorage` (`utilities/slmonSnapshot.ts`).
+  It is dimmed after 5 minutes and shown as unknown after 30. The page also reads `stale` and
+  `age_seconds` from the answer; a server that does not send them is treated as fresh.
+- The Communication column is parsed from `digitizer_komunikasi` (`utilities/communication.ts`).
+- `DataTable` goes back to page 1 whenever `data` changes. A table whose data is refreshed while it
+  is read must pass `pageResetKey`, as the Dashboard does.
 
 `public/plot/` holds about 4,100 tracked PNGs (~600 MB), copied into every build. `.gitignore`
 ignores `**/public/**/*.png`, so new plots need `git add -f`.
@@ -539,9 +555,8 @@ Reproduced on 2026-11-28:
 
 Found by reading the code:
 
-- The seismometer is taken from active `SHZ`/`BHZ` rows only, so `HHZ`-only stations show none. The
-  Dashboard Accelerometer column shows the installed flag. All sensor data problems are listed in
-  `docs/next-fixes.md` (D1-D8).
+- The seismometer is taken from active `SHZ`/`BHZ` rows only, so `HHZ`-only stations show none. All
+  sensor data problems are listed in `docs/next-fixes.md` (D2-D8).
 - `FieldGuidelines` says unknown names make CSV import fail, while the server auto-creates them.
 - The shelter edit form (currently unreachable) offers only `installed`/`not_installed` for
   `digitizer_komunikasi`. Fix before exposing it.

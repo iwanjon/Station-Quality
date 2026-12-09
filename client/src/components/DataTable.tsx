@@ -9,6 +9,9 @@ import {
   type SortingState,
   type ColumnDef,
 } from "@tanstack/react-table";
+import { INDONESIAN_TABLE_LABELS, type DataTableLabels } from "./dataTableLabels";
+
+const DEFAULT_PAGE_SIZES = [5, 10, 20, 50];
 
 export interface DataTableProps<TData> {
   columns: (ColumnDef<TData> & { size?: number })[];
@@ -17,6 +20,31 @@ export interface DataTableProps<TData> {
   setGlobalFilter?: (value: string) => void;
   showGlobalSearch?: boolean;
   searchPlaceholder?: string;
+  /** Sorting applied on first render. Default: none. */
+  initialSorting?: SortingState;
+  /**
+   * When given, shows which rows are on screen above the table: "Showing 1-25 of 546", or
+   * "Showing 1-25 of 71 (filtered from 546)" when the table holds fewer rows than {totalCount}.
+   */
+  totalCount?: number;
+  /** What a row is, shown after the count (for example "stations"). Only used with totalCount. */
+  itemName?: string;
+  /** Rows per page to choose from. Default: 5, 10, 20, 50. */
+  pageSizeOptions?: number[];
+  /** Rows per page on first render. Default: 10. */
+  initialPageSize?: number;
+  /** Add an "All" choice that shows every row on one page. Default: no. */
+  allowShowAll?: boolean;
+  /** Wording of the buttons and messages; pass ENGLISH_TABLE_LABELS (dataTableLabels.ts) for an English page. */
+  labels?: Partial<DataTableLabels>;
+  /** The page already filters `data` itself: do not filter it again here, only show the search box. */
+  manualGlobalFilter?: boolean;
+  /**
+   * For `data` that is refreshed while the user reads it. By default any new `data` goes back to
+   * page 1. When this is given, the page is kept, and goes back to 1 only when this value or the
+   * sorting changes: pass the search and filters as one string. Use it with manualGlobalFilter.
+   */
+  pageResetKey?: string;
 }
 
 // Komponen icon sorting dengan SVG dan Tailwind
@@ -72,8 +100,18 @@ function DataTable<TData extends object>({
   setGlobalFilter: setGlobalFilterProp,
   showGlobalSearch = true,
   searchPlaceholder = "Cari",
+  initialSorting,
+  totalCount,
+  itemName,
+  pageSizeOptions = DEFAULT_PAGE_SIZES,
+  initialPageSize = 10,
+  allowShowAll = false,
+  labels: labelOverrides,
+  manualGlobalFilter = false,
+  pageResetKey,
 }: DataTableProps<TData>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const labels = { ...INDONESIAN_TABLE_LABELS, ...labelOverrides };
+  const [sorting, setSorting] = React.useState<SortingState>(initialSorting ?? []);
 
   // Gunakan state internal hanya jika prop tidak diberikan
   const [internalGlobalFilter, setInternalGlobalFilter] =
@@ -92,8 +130,27 @@ function DataTable<TData extends object>({
 
   const [pagination, setPagination] = React.useState({
     pageIndex: 0,
-    pageSize: 10,
+    pageSize: initialPageSize,
   });
+  const goToFirstPage = () => setPagination((current) => ({ ...current, pageIndex: 0 }));
+
+  // With a pageResetKey the table does not reset the page itself (see autoResetPageIndex below).
+  const keepPage = pageResetKey !== undefined;
+  const [lastResetKey, setLastResetKey] = React.useState(pageResetKey);
+  const lastPageIndex = Math.max(Math.ceil(data.length / pagination.pageSize) - 1, 0);
+  if (pageResetKey !== lastResetKey) {
+    setLastResetKey(pageResetKey);
+    goToFirstPage();
+  } else if (keepPage && pagination.pageIndex > lastPageIndex) {
+    // A refresh left fewer rows: show the last page instead of an empty one.
+    setPagination({ ...pagination, pageIndex: lastPageIndex });
+  }
+
+  // "All": one page that holds every row, however many there are after filtering.
+  const [showAll, setShowAll] = React.useState(false);
+  const effectivePagination = showAll
+    ? { pageIndex: 0, pageSize: Math.max(data.length, 1) }
+    : pagination;
 
   const [pageInput, setPageInput] = React.useState("");
 
@@ -103,11 +160,16 @@ function DataTable<TData extends object>({
     state: {
       sorting,
       globalFilter: globalFilterValue,
-      pagination,
+      pagination: effectivePagination,
     },
-    onSortingChange: setSorting,
+    onSortingChange: (updater) => {
+      setSorting(updater);
+      if (keepPage) goToFirstPage();
+    },
     onGlobalFilterChange: setGlobalFilterValue,
     onPaginationChange: setPagination,
+    autoResetPageIndex: !keepPage,
+    manualFiltering: manualGlobalFilter,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
@@ -159,6 +221,25 @@ function DataTable<TData extends object>({
           />
         </div>
       )}
+
+      {totalCount !== undefined && (() => {
+        const matching = table.getFilteredRowModel().rows.length;
+        const { pageIndex, pageSize } = table.getState().pagination;
+        const from = matching === 0 ? 0 : pageIndex * pageSize + 1;
+        const to = Math.min(matching, (pageIndex + 1) * pageSize);
+        const n = (value: number) => value.toLocaleString("en-US");
+        return (
+          <p className="mb-2 text-sm text-gray-600">
+            {labels.showing}{" "}
+            <strong>
+              {n(from)}–{n(to)}
+            </strong>{" "}
+            {labels.of} {n(matching)}
+            {itemName ? ` ${itemName}` : ""}
+            {matching !== totalCount && ` (${labels.filteredFrom} ${n(totalCount)})`}
+          </p>
+        );
+      })()}
 
       {/* Single native horizontal scroll viewport for the DataTable */}
       <div
@@ -248,6 +329,10 @@ function DataTable<TData extends object>({
                     const isSticky = (cell.column.columnDef.meta as any)?.sticky;
                     const noPadding = (cell.column.columnDef.meta as any)?.noPadding;
                     const stickyLeft = stickyLeftOffsets[cell.column.id] ?? 0;
+                    // A column may colour its whole cell: meta.cellStyle(row) gives the cell's style.
+                    const cellStyle = (
+                      cell.column.columnDef.meta as { cellStyle?: (row: TData) => React.CSSProperties } | undefined
+                    )?.cellStyle?.(row.original);
                     return (
                       <td
                         key={cell.id}
@@ -256,7 +341,7 @@ function DataTable<TData extends object>({
                         } ${
                           isSticky ? "sticky bg-white z-10 shadow-[2px_0_4px_-1px_rgba(0,0,0,0.1)]" : ""
                         }`}
-                        style={{ left: isSticky ? `${stickyLeft}px` : undefined }}
+                        style={{ left: isSticky ? `${stickyLeft}px` : undefined, ...cellStyle }}
                       >
                         {flexRender(
                           cell.column.columnDef.cell,
@@ -273,7 +358,7 @@ function DataTable<TData extends object>({
                   colSpan={columns.length}
                   className="text-center p-4 text-gray-500"
                 >
-                  Tidak ada data tersedia
+                  {labels.noData}
                 </td>
               </tr>
             )}
@@ -288,13 +373,13 @@ function DataTable<TData extends object>({
           onClick={() => table.previousPage()}
           disabled={!table.getCanPreviousPage()}
         >
-          Sebelumnya
+          {labels.previous}
         </button>
 
         <span>
-          Halaman{" "}
+          {labels.page}{" "}
           <strong>
-            {table.getState().pagination.pageIndex + 1} dari{" "}
+            {table.getState().pagination.pageIndex + 1} {labels.of}{" "}
             {table.getPageCount()}
           </strong>
         </span>
@@ -304,12 +389,12 @@ function DataTable<TData extends object>({
           onClick={() => table.nextPage()}
           disabled={!table.getCanNextPage()}
         >
-          Selanjutnya
+          {labels.next}
         </button>
 
         <div className="flex items-center gap-2 ml-2">
           <label htmlFor="page-input" className="text-sm">
-            Ke halaman
+            {labels.goToPage}
           </label>
 
           <input
@@ -327,17 +412,27 @@ function DataTable<TData extends object>({
         </div>
 
         <select
-          value={table.getState().pagination.pageSize}
+          value={showAll ? "all" : pagination.pageSize}
           onChange={(e) => {
+            if (e.target.value === "all") {
+              setShowAll(true);
+              return;
+            }
+            setShowAll(false);
             table.setPageSize(Number(e.target.value));
           }}
           className="border border-gray-300 p-1 rounded ml-2"
         >
-          {[5, 10, 20, 50].map((size) => (
+          {pageSizeOptions.map((size) => (
             <option key={size} value={size}>
-              Tampilkan {size}
+              {labels.show} {size}
             </option>
           ))}
+          {allowShowAll && (
+            <option value="all">
+              {labels.show} {labels.all} ({data.length.toLocaleString("en-US")})
+            </option>
+          )}
         </select>
       </div>
     </div>
