@@ -46,13 +46,14 @@ RESPONSE = read_inventory().select(network="BW", station="RJOB", channel="EHZ")[
 
 
 def channel(code="SHZ", start="2020-01-01T00:00:00", end=None, location="", sensor="Nanometrics", response=True,
-            rate=100, gain=None, unit=None, pole=None):
+            rate=100, gain=None, unit=None, pole=None, model=None, logger="Centaur", logger_model=None):
     """Description of one channel for the fake service.
 
     gain, unit and pole replace the overall sensitivity, its input unit and the first pole of the sample response.
+    sensor/model and logger/logger_model are the manufacturer and model of the sensor and the data logger.
     """
     return dict(code=code, start=start, end=end, location=location, sensor=sensor, response=response,
-                rate=rate, gain=gain, unit=unit, pole=pole)
+                rate=rate, gain=gain, unit=unit, pole=pole, model=model, logger=logger, logger_model=logger_model)
 
 
 def response_of(c):
@@ -87,7 +88,10 @@ class FakeMetadata:
             Channel(c["code"], c["location"], latitude=fake_or(self.latitude), longitude=fake_or(self.longitude),
                     elevation=fake_or(self.elevation), depth=0, sample_rate=c["rate"],
                     start_date=UTCDateTime(c["start"]), end_date=UTCDateTime(c["end"]) if c["end"] else None,
-                    sensor=Equipment(manufacturer=c["sensor"]), data_logger=Equipment(manufacturer="Centaur"),
+                    sensor=Equipment(manufacturer=c["sensor"], model=c["model"],
+                                     resource_id="Sensor/20260311040821.42196.13"),
+                    data_logger=Equipment(manufacturer=c["logger"], model=c["logger_model"],
+                                          resource_id="Datalogger/20210812124112.707195.6"),
                     response=response_of(c))
             for c in self.channels
         ]

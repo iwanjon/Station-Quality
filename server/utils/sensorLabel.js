@@ -1,8 +1,12 @@
-// "Maker - Model" of a sensor, from what stasiun_history holds. There is no model column: the model
-// is read from the name of the sensor's response, stored in `paz.name`.
+// The sensor of a stasiun_history row. history_app saves "Maker model" from the metadata
+// ("Nanometrics Trillium 120 Horizon"). Rows saved before that hold the maker only ("Nanometrics") or
+// an internal id; for those the model is read from the name of the sensor's response (`paz.name`).
 
-// history_app saves an internal identifier when the metadata has no manufacturer.
-const isInternalId = (text) => /^Sensor[/#]/.test(text);
+// Older history_app versions saved an internal identifier when the metadata had no manufacturer.
+export const isInternalId = (text) => /^(Sensor|Datalogger)[/#]/.test(text);
+
+// A name with a space names maker and model; older rows hold one word, the maker.
+const isFullName = (text) => /\s/.test(text.trim());
 
 // "TrilliumCompact20.20.753" -> "TrilliumCompact20", but "STS-2.5" stays.
 const baseModel = (text) => text.split('_')[0].replace(/(\.\d+){2,}$/, '') || null;
@@ -33,11 +37,12 @@ export function parseResponseName(name) {
   return unknown;
 }
 
-/** What is known about one history row: `{ name, model }`. */
+/** What is known about one history row: `{ name, model, complete }`. */
 export function describeSensor({ sensor_name: sensorName, response_name: responseName }) {
+  const stored = sensorName && !isInternalId(sensorName) ? sensorName.trim() : null;
+  if (stored && isFullName(stored)) return { name: stored, model: null, complete: true };
   const { maker, model } = parseResponseName(responseName);
-  const stored = sensorName && !isInternalId(sensorName) ? sensorName : null;
-  return { name: stored ?? maker, model };
+  return { name: stored ?? maker, model, complete: false };
 }
 
 /** "Name - Model", whichever of the two is known, or "Unknown". */

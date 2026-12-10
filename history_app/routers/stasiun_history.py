@@ -6,10 +6,12 @@ from starlette import status
 from helpers.helper import clear_static_images_only
 from models.models import MetadataXMLPath, StasiunHistory, Stasiun
 from databases.database import db_dependency
+import core.save_to_db as core
 from core.save_to_db import get_station_history
 import json
 import logging
 import math
+import os
 from sqlalchemy import func, or_
 from datetime import datetime, timedelta
 from config import settings
@@ -165,6 +167,7 @@ def updatestationhistory(db: db_dependency, stasiun_code: str):
     # One transaction: the station's rows match the metadata afterwards, or nothing changed.
     kept = set()
     added = changed = 0
+    old_images = set()  # images that rows used before this update
     try:
         for i in history_data:
             start_date = to_db_datetime(i[6])
@@ -191,8 +194,10 @@ def updatestationhistory(db: db_dependency, stasiun_code: str):
             if row is None:
                 row = StasiunHistory(stasiun_id=stasiun_id)
                 added += 1
-            elif history_changed(row, values):
-                changed += 1
+            else:
+                if history_changed(row, values):
+                    changed += 1
+                old_images.add(row.response_path)
 
             row.channel = i[1]
             row.location_code = location_code
@@ -211,10 +216,12 @@ def updatestationhistory(db: db_dependency, stasiun_code: str):
             kept.add(row.history_id)
 
         # Rows the metadata no longer lists: corrected or removed epochs, and duplicates of a kept row.
-        removed = db.query(StasiunHistory).filter(
+        not_listed = db.query(StasiunHistory).filter(
             StasiunHistory.stasiun_id == stasiun_id,
             StasiunHistory.history_id.notin_(list(kept)),
-        ).delete(synchronize_session=False)
+        )
+        old_images.update(path for (path,) in not_listed.with_entities(StasiunHistory.response_path))
+        removed = not_listed.delete(synchronize_session=False)
 
         # A real change of the metadata (open or closed rows) puts the station in the dashboard's
         # "Recent updates". Writing the same values again does not.
@@ -227,6 +234,27 @@ def updatestationhistory(db: db_dependency, stasiun_code: str):
         raise
     log.info("station %s history: %d rows kept (%d new, %d changed), %d removed",
              stasiun_code, len(kept), added, changed, removed)
+    remove_unused_images(db, old_images)
+
+
+def remove_unused_images(db, paths):
+    """Delete response images that no history row uses any more (removed rows, renamed images)."""
+    paths = {p for p in paths if p}
+    if not paths:
+        return
+    used = {p for (p,) in db.query(StasiunHistory.response_path).filter(StasiunHistory.response_path.in_(paths))}
+    db.rollback()  # end the read
+    folder = os.path.realpath(core.STATIC_FOLDER)
+    for path in paths - used:
+        file_path = os.path.realpath(os.path.join(folder, os.path.basename(path)))
+        if os.path.dirname(file_path) != folder:
+            continue  # only files of the response folder
+        try:
+            os.remove(file_path)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log.warning("could not delete unused image %s: %s", file_path, e)
 
 
 
