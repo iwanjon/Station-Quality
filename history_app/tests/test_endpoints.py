@@ -2,6 +2,8 @@
 import inspect
 from datetime import datetime
 
+import pytest
+
 from conftest import channel
 from main import app
 from models.models import Stasiun, StasiunHistory
@@ -89,6 +91,93 @@ def test_location_codes_are_kept_apart(client, db, metadata):
     update(client)
     update(client)
     assert sorted(r.location_code for r in rows(db)) == ["00", "10"]
+
+
+# A real change of the metadata puts the station in the dashboard's "Recent updates" (stasiun.updated_at).
+OLD = datetime(2020, 1, 1)
+OPEN = dict(code="BHZ", gain=480999760, unit="M/S", rate=20)
+CLOSED = dict(code="BHZ", start="2015-01-01T00:00:00", end="2019-01-01T00:00:00", gain=300000000)
+HNZ = dict(code="HNZ", gain=400000, unit="M/S**2", rate=100)
+
+
+def marked(db, stasiun_id=1):
+    db.expire_all()
+    return db.get(Stasiun, stasiun_id).updated_at != OLD
+
+
+def update_after_stored(client, db, metadata, before, after):
+    """Store `before`, make every station old, then update with `after`."""
+    metadata.channels = [channel(**c) for c in before]
+    assert update(client).status_code == 204
+    db.query(Stasiun).update({Stasiun.updated_at: OLD})
+    db.commit()
+    metadata.channels = [channel(**c) for c in after]
+    return update(client)
+
+
+@pytest.mark.parametrize("name, after", [
+    ("in-use gain", [{**OPEN, "gain": 481000000}, CLOSED, HNZ]),
+    ("in-use input unit", [{**OPEN, "unit": "M"}, CLOSED, HNZ]),
+    ("in-use sampling rate", [{**OPEN, "rate": 40}, CLOSED, HNZ]),
+    ("in-use PAZ", [{**OPEN, "pole": complex(-4.5, 4.5)}, CLOSED, HNZ]),
+    ("accelerometer gain", [OPEN, CLOSED, {**HNZ, "gain": 410000}]),
+    ("closed row gain", [OPEN, {**CLOSED, "gain": 310000000}, HNZ]),
+    ("end date: instrument removed", [{**OPEN, "end": "2026-12-01T00:00:00"}, CLOSED, HNZ]),
+    ("sensor replaced", [{**OPEN, "end": "2026-12-01T00:00:00"},
+                         {**OPEN, "start": "2026-12-01T00:00:00", "sensor": "Guralp"}, CLOSED, HNZ]),
+    ("sensor name", [{**OPEN, "sensor": "Guralp"}, CLOSED, HNZ]),
+    ("location code", [{**OPEN, "location": "00"}, CLOSED, HNZ]),
+    ("start date", [{**OPEN, "start": "2020-06-01T00:00:00"}, CLOSED, HNZ]),
+    ("channel added", [OPEN, CLOSED, HNZ, dict(code="HNE")]),
+    ("channel removed", [OPEN, CLOSED]),
+])
+def test_a_real_metadata_change_lists_the_station_in_recent_updates(client, db, metadata, name, after):
+    assert update_after_stored(client, db, metadata, [OPEN, CLOSED, HNZ], after).status_code == 204
+    assert marked(db), name
+    assert not marked(db, stasiun_id=2)  # other stations stay where they were
+
+
+@pytest.mark.parametrize("name, after", [
+    ("the same metadata", [OPEN, CLOSED, HNZ]),
+    ("the same channels in another order (new image names)", [HNZ, CLOSED, OPEN]),
+])
+def test_writing_the_same_values_again_does_not(client, db, metadata, name, after):
+    assert update_after_stored(client, db, metadata, [OPEN, CLOSED, HNZ], after).status_code == 204
+    assert not marked(db), name
+
+
+def test_rows_saved_before_location_codes_existed_are_kept(client, db, metadata):
+    metadata.channels = [channel(**OPEN), channel(**HNZ, location="00")]
+    update(client)
+    db.query(StasiunHistory).filter_by(location_code="").update({StasiunHistory.location_code: None})
+    db.query(Stasiun).update({Stasiun.updated_at: OLD})
+    db.commit()
+    ids = [r.history_id for r in rows(db)]
+    assert update(client).status_code == 204
+    assert [r.history_id for r in rows(db)] == ids  # matched, not replaced
+    assert [r.location_code for r in rows(db)] == ["", "00"]
+    assert not marked(db)
+
+
+def test_a_failed_update_does_not(client, db, metadata):
+    metadata.channels = [channel(**OPEN)]
+    update(client)
+    db.query(Stasiun).update({Stasiun.updated_at: OLD})
+    db.commit()
+    metadata.down = True
+    assert update(client).status_code == 502
+    assert not marked(db)
+
+
+def test_same_value_tolerates_what_the_columns_round():
+    from routers.stasiun_history import same_value
+    assert same_value(480999760, 480999760.4, rel_tol=0, abs_tol=0.5)  # BIGINT rounds the gain
+    assert not same_value(480999760, 481000000, rel_tol=0, abs_tol=0.5)
+    assert same_value(0.1000000015, 0.1, rel_tol=1e-6)  # FLOAT keeps about 7 digits
+    assert not same_value(20.0, 40.0, rel_tol=1e-6)
+    assert same_value({"poles": [{"re": -4.444, "im": 4.444}]}, {"poles": [{"re": -4.444, "im": 4.444}]})
+    assert not same_value({"poles": [1, 2]}, {"poles": [1, 2, 3]})
+    assert same_value(None, None) and not same_value(None, 0)
 
 
 def test_a_channel_without_response_does_not_stop_the_station(client, db, metadata):

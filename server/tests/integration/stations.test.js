@@ -162,6 +162,57 @@ describe('stations', () => {
     });
   });
 
+  // The dashboard's "Recent updates" lists the newest `stasiun.updated_at`. MySQL moves it (ON UPDATE
+  // CURRENT_TIMESTAMP) only when a `stasiun` value really changes; the station form also sets it.
+  // A write to `stasiun_history` alone does not move it; history_app's metadata update sets it itself
+  // when the metadata really changed (tested in history_app/tests/test_endpoints.py).
+  describe('recent updates', () => {
+    const OLD = new Date(2020, 0, 1);
+    const recent = async () =>
+      (await app.anonymous.get('/api/stasiun/public/recent-updates')).body.data.map((s) => s.kode_stasiun);
+    const updatedAt = async (code) =>
+      (await app.models.Stasiun.findOne({ where: { kode_stasiun: code }, raw: true })).updated_at.getTime();
+    const stasiunId = async (code) => (await station(code)).stasiun_id;
+    before(async () => {
+      await app.models.Stasiun.update({ accelerometer: 'installed' }, { where: { kode_stasiun: 'AAI' } });
+    });
+    // Writing updated_at itself overrides ON UPDATE, so each test starts with every station equally old.
+    const reset = () => app.models.Stasiun.update({ updated_at: OLD }, { where: {} });
+
+    for (const [code, channel] of [['AAI', 'HNZ'], ['ABJI', 'BHZ']]) {
+      test(`a ${channel} history row written alone does not list the station`, async () => {
+        const stasiun_id = await stasiunId(code);
+        await reset();
+        const History = app.models.StasiunHistory;
+        const row = await History.create({ stasiun_id, channel, sensor_name: 'before', start_date: '2020-01-01' });
+        await History.update({ sensor_name: 'after', total_gain: 123 }, { where: { history_id: row.history_id } });
+        await History.destroy({ where: { history_id: row.history_id } });
+        assert.equal(await updatedAt(code), OLD.getTime());
+      });
+    }
+
+    test('a script that changes a station value lists the station', async () => {
+      await reset();
+      await app.models.Stasiun.update({ accelerometer: 'not_installed' }, { where: { kode_stasiun: 'AAI' } });
+      assert.notEqual(await updatedAt('AAI'), OLD.getTime());
+      assert.equal((await recent())[0], 'AAI');
+    });
+
+    test('a script that writes the value already stored does not', async () => {
+      await reset();
+      const { accelerometer } = await station('AAI');
+      await app.models.Stasiun.update({ accelerometer }, { where: { kode_stasiun: 'AAI' } });
+      assert.equal(await updatedAt('AAI'), OLD.getTime());
+    });
+
+    test('saving the station form lists the station even when nothing changed', async () => {
+      await reset();
+      const { lokasi } = await station('ABJI');
+      assert.equal((await app.editor.put('/api/stasiun/ABJI', { json: { lokasi } })).status, 200);
+      assert.equal((await recent())[0], 'ABJI');
+    });
+  });
+
   describe('CSV import', () => {
     const HEADERS = [
       'net', 'kode_stasiun', 'lintang', 'bujur', 'elevasi', 'lokasi', 'provinsi', 'upt_penanggung_jawab',

@@ -9,6 +9,8 @@ from databases.database import db_dependency
 from core.save_to_db import get_station_history
 import json
 import logging
+import math
+from sqlalchemy import func, or_
 from datetime import datetime, timedelta
 from config import settings
 
@@ -40,6 +42,34 @@ def to_db_datetime(value):
     if dt.microsecond >= 500000:
         dt = dt + timedelta(seconds=1)
     return dt.replace(microsecond=0, tzinfo=None)
+
+
+def same_value(old, new, rel_tol=1e-9, abs_tol=0.0):
+    """True when a stored value equals a new one, as far as the column can hold it.
+
+    MySQL keeps `sampling_rate` as a 32-bit FLOAT and `total_gain` as a whole number, so numbers are
+    compared with a tolerance; a plain == would report a change on every update. The default only
+    absorbs the rounding of a JSON double (PAZ values).
+    """
+    if isinstance(old, dict) and isinstance(new, dict):
+        return old.keys() == new.keys() and all(same_value(old[k], new[k], rel_tol, abs_tol) for k in old)
+    if isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)):
+        return len(old) == len(new) and all(same_value(a, b, rel_tol, abs_tol) for a, b in zip(old, new))
+    numbers = (int, float)
+    if isinstance(old, numbers) and isinstance(new, numbers) and not isinstance(old, bool) and not isinstance(new, bool):
+        return math.isclose(old, new, rel_tol=rel_tol, abs_tol=abs_tol)
+    return old == new
+
+
+def history_changed(row, values) -> bool:
+    """Whether writing `values` changes a stored history row (the identifying columns already match)."""
+    return not (
+        same_value(row.total_gain, values["total_gain"], rel_tol=0, abs_tol=0.5)  # stored rounded
+        and same_value(row.input_unit, values["input_unit"])
+        and same_value(row.end_date, values["end_date"])
+        and same_value(row.sampling_rate, values["sampling_rate"], rel_tol=1e-6)  # 32-bit FLOAT
+        and same_value(row.paz, values["paz"])
+    )
 
 
 
@@ -134,34 +164,48 @@ def updatestationhistory(db: db_dependency, stasiun_code: str):
 
     # One transaction: the station's rows match the metadata afterwards, or nothing changed.
     kept = set()
+    added = changed = 0
     try:
         for i in history_data:
             start_date = to_db_datetime(i[6])
             location_code = i[15]
+            # Rows saved before the location_code column existed hold NULL for "no location code".
+            same_location = StasiunHistory.location_code == location_code
+            if location_code == "":
+                same_location = or_(same_location, StasiunHistory.location_code.is_(None))
             row = db.query(StasiunHistory).filter(
                 StasiunHistory.stasiun_id == stasiun_id,
                 StasiunHistory.channel == i[1],
-                StasiunHistory.location_code == location_code,
+                same_location,
                 StasiunHistory.sensor_name == i[2],
                 StasiunHistory.digitizer_name == i[3],
                 StasiunHistory.start_date == start_date,
-            ).first() or StasiunHistory(stasiun_id=stasiun_id)
+            ).first()
+            values = {
+                "total_gain": i[4],
+                "input_unit": i[5],
+                "end_date": to_db_datetime(i[7]),
+                "sampling_rate": i[12],
+                "paz": json.loads(json.dumps(i[13], default=encode_complex_pairs, ensure_ascii=False)),
+            }
+            if row is None:
+                row = StasiunHistory(stasiun_id=stasiun_id)
+                added += 1
+            elif history_changed(row, values):
+                changed += 1
 
             row.channel = i[1]
             row.location_code = location_code
             row.sensor_name = i[2]
             row.digitizer_name = i[3]
-            row.total_gain = i[4]
-            row.input_unit = i[5]
             row.start_date = start_date
-            row.end_date = to_db_datetime(i[7])
             row.status = i[8]
             row.latitude = i[9]
             row.longitude = i[10]
             row.elevation = i[11]
-            row.sampling_rate = i[12]
-            row.paz = json.loads(json.dumps(i[13], default=encode_complex_pairs, ensure_ascii=False))
-            row.response_path = i[14]
+            row.response_path = i[14]  # not compared: its name holds the channel's position in the file
+            for name, value in values.items():
+                setattr(row, name, value)
             db.add(row)
             db.flush()
             kept.add(row.history_id)
@@ -171,11 +215,18 @@ def updatestationhistory(db: db_dependency, stasiun_code: str):
             StasiunHistory.stasiun_id == stasiun_id,
             StasiunHistory.history_id.notin_(list(kept)),
         ).delete(synchronize_session=False)
+
+        # A real change of the metadata (open or closed rows) puts the station in the dashboard's
+        # "Recent updates". Writing the same values again does not.
+        if added or changed or removed:
+            db.query(Stasiun).filter(Stasiun.stasiun_id == stasiun_id).update(
+                {Stasiun.updated_at: func.now()}, synchronize_session=False)
         db.commit()
     except Exception:
         db.rollback()
         raise
-    log.info("station %s history: %d rows kept, %d removed", stasiun_code, len(kept), removed)
+    log.info("station %s history: %d rows kept (%d new, %d changed), %d removed",
+             stasiun_code, len(kept), added, changed, removed)
 
 
 
