@@ -441,6 +441,16 @@ History refresh: client -> `PUT /api/station-history/station/:stasiunId` -> Fast
 start date (rounded to the second as MySQL stores it), all in one transaction; the station's rows the
 metadata no longer lists are removed. Metadata dates are UTC: the server formats them as
 `...Z` in the query, the page shows them as UTC. An unreachable metadata server answers 502, an unknown station 400.
+A stored `location_code` of NULL (rows from before migration 005) matches "" and is not a change.
+
+**Recent updates** (Dashboard Metadata card) lists the 5 newest `stasiun.updated_at`. MySQL moves it only
+when a `stasiun` value really changes; the station form always sets it. The history update sets it when
+the metadata really changed: a row added or removed, or a different gain, input unit, end date, sampling
+rate or PAZ (open or closed rows). Writing the same values again, a redrawn plot or a new `response_path`
+(its name holds the channel's position in the file) do not count. `same_value` allows for the rounding of
+the BIGINT gain and the 32-bit FLOAT sampling rate. Tests: `history_app/tests/test_endpoints.py` and
+"recent updates" in `server/tests/integration/stations.test.js`.
+
 `GET /api/station-history/:historyId/response` returns `HISTORY_APP_FORWARD` + `response_path`.
 
 **What it shares with the other apps** (tested together on 2026-12-03; problems H1-H12 are in

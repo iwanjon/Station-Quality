@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from obspy import UTCDateTime, read_inventory  # noqa: E402
 from obspy.core.inventory import Channel, Inventory, Network, Station  # noqa: E402
 from obspy.core.inventory.util import Equipment  # noqa: E402
+from obspy.core.util.obspy_types import ComplexWithUncertainties  # noqa: E402
 
 import core.save_to_db as core  # noqa: E402
 import routers.stasiun_history as history_router  # noqa: E402
@@ -44,9 +45,27 @@ assert engine.url.drivername == "sqlite", "tests must not run against a real dat
 RESPONSE = read_inventory().select(network="BW", station="RJOB", channel="EHZ")[0][0][0].response
 
 
-def channel(code="SHZ", start="2020-01-01T00:00:00", end=None, location="", sensor="Nanometrics", response=True):
-    """Description of one channel for the fake service."""
-    return dict(code=code, start=start, end=end, location=location, sensor=sensor, response=response)
+def channel(code="SHZ", start="2020-01-01T00:00:00", end=None, location="", sensor="Nanometrics", response=True,
+            rate=100, gain=None, unit=None, pole=None):
+    """Description of one channel for the fake service.
+
+    gain, unit and pole replace the overall sensitivity, its input unit and the first pole of the sample response.
+    """
+    return dict(code=code, start=start, end=end, location=location, sensor=sensor, response=response,
+                rate=rate, gain=gain, unit=unit, pole=pole)
+
+
+def response_of(c):
+    if not c["response"]:
+        return None
+    response = copy.deepcopy(RESPONSE)
+    if c["gain"] is not None:
+        response.instrument_sensitivity.value = c["gain"]
+    if c["unit"] is not None:
+        response.instrument_sensitivity.input_units = c["unit"]
+    if c["pole"] is not None:
+        response.response_stages[0].poles[0] = ComplexWithUncertainties(c["pole"])
+    return response
 
 
 class FakeMetadata:
@@ -66,10 +85,10 @@ class FakeMetadata:
     def inventory(self, network, station):
         channels = [
             Channel(c["code"], c["location"], latitude=fake_or(self.latitude), longitude=fake_or(self.longitude),
-                    elevation=fake_or(self.elevation), depth=0, sample_rate=100,
+                    elevation=fake_or(self.elevation), depth=0, sample_rate=c["rate"],
                     start_date=UTCDateTime(c["start"]), end_date=UTCDateTime(c["end"]) if c["end"] else None,
                     sensor=Equipment(manufacturer=c["sensor"]), data_logger=Equipment(manufacturer="Centaur"),
-                    response=copy.deepcopy(RESPONSE) if c["response"] else None)
+                    response=response_of(c))
             for c in self.channels
         ]
         sta = Station(station, fake_or(self.latitude), fake_or(self.longitude), fake_or(self.elevation), channels=channels)
