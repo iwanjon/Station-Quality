@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import '../helpers/setup.js';
 
 const availability = await import('../../services/availability.service.js');
+const { loadAvailability } = await import('../../services/availabilitySources.js');
 const csv = await import('../../services/stationImport.service.js');
 const { findInvalidFields } = await import('../../services/stationUpdate.service.js');
 const { latencyState, summarizeDailyLatency } = await import('../../services/latencyReport.service.js');
@@ -12,6 +13,24 @@ const { dailyMean } = await import('../../scripts/fetchAvailabilityHistory.js');
 const { SLMON_FEED } = await import('../helpers/upstream.js');
 
 describe('availability', () => {
+  test('availability ranges use only the sources needed on each side of January 2025', async () => {
+    const last = '2024-12-31';
+    const first = '2025-01-01';
+    const calls = [];
+    const reader = (name, day) => async (range, station) => {
+      calls.push([name, range, station]);
+      return { AAI: [{ timestamp: day }] };
+    };
+    const fetch = (start_date, end_date) => loadAvailability({ start_date, end_date }, 'AAI',
+      reader('archive', last), reader('current', first));
+    const archived = ['archive', { start_date: last, end_date: last }, 'AAI'];
+    const recent = ['current', { start_date: first, end_date: first }, 'AAI'];
+    await fetch(last, last);
+    await fetch(first, first);
+    assert.deepEqual(await fetch(last, first), { AAI: [{ timestamp: last }, { timestamp: first }] });
+    assert.deepEqual(calls, [archived, recent, archived, recent]);
+  });
+
   const fallback = () => ({ start_date: 'd', end_date: 'd' });
 
   test('both dates are needed, otherwise the default range applies', () => {
