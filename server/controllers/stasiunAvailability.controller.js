@@ -2,7 +2,7 @@
 import { Op } from 'sequelize';
 import { Stasiun } from '../models/index.js';
 import getRedisClient from '../config/redisClient.js';
-import { apiGetJson, toPath } from '../services/externalApi.js';
+import { loadAvailability } from '../services/availabilitySources.js';
 import {
   resolveDateRange,
   lastSevenDays,
@@ -37,11 +37,10 @@ export const getAllStationAvailability = async (req, res) => {
     const range = resolveDateRange(req.query, lastSevenDays);
     if (range.error) return sendFailure(res, 400, range.error);
 
-    const cacheKey = `availability:${range.start_date}:${range.end_date}`;
+    const cacheKey = `availability:v2:${range.start_date}:${range.end_date}`;
     if (await sendCached(res, cacheKey)) return;
 
-    const { data: upstream } = await apiGetJson('/qc/data/availability/', { params: range, timeout: 90000 });
-    const upstreamData = upstream.data;
+    const upstreamData = await loadAvailability(range);
     const upstreamCodes = Object.keys(upstreamData);
 
     const stationRows = await Stasiun.findAll({
@@ -71,8 +70,8 @@ export const getAllStationAvailability = async (req, res) => {
     const meta = {
       stationCount,
       totalRecords: Object.values(data).reduce((sum, records) => sum + records.length, 0),
-      originalStationCount: upstream.meta.stationCount,
-      originalTotalRecords: upstream.meta.totalRecords,
+      originalStationCount: upstreamCodes.length,
+      originalTotalRecords: Object.values(upstreamData).reduce((sum, records) => sum + records.length, 0),
       matchedStations: matched.length,
       missingInApiStations: missing.length,
       removedStations: upstreamCodes.length - matched.length,
@@ -97,7 +96,7 @@ export const getStationAvailabilityByCode = async (req, res) => {
     const range = resolveDateRange(req.query, monthToDate);
     if (range.error) return sendFailure(res, 400, range.error);
 
-    const cacheKey = `availability:${stationCode}:${range.start_date}:${range.end_date}`;
+    const cacheKey = `availability:v2:${stationCode}:${range.start_date}:${range.end_date}`;
     if (await sendCached(res, cacheKey)) return;
 
     const station = await Stasiun.findOne({
@@ -109,9 +108,9 @@ export const getStationAvailabilityByCode = async (req, res) => {
       return sendFailure(res, 404, `Station ${stationCode} not found in database`);
     }
 
-    const { data: upstream } = await apiGetJson(`/qc/data/availability/${toPath(stationCode)}`, { params: range, timeout: 30000 });
-    const records = upstream.data?.length > 0
-      ? upstream.data.map((record) => averageAvailability(record))
+    const data = await loadAvailability(range, stationCode);
+    const records = data[stationCode]?.length > 0
+      ? data[stationCode].map((record) => averageAvailability(record))
       : [{ timestamp: range.start_date, availability: null }];
 
     await sendFresh(res, cacheKey, `Successfully retrieved availability data for station ${stationCode}`, {
