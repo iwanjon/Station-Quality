@@ -1,3 +1,4 @@
+import { selectedOptions, type FilterValues } from "../utilities/filterValues";
 import { useState, useEffect, useMemo } from "react";
 import MainLayout from "../layouts/MainLayout";
 import axiosServer from "../utilities/AxiosServer";
@@ -47,7 +48,7 @@ const StationMap = () => {
   } | null>(null);
 
   // Filter states: Default to 'aktif' stations on initial load
-  const [filters, setFilters] = useState<Record<string, string | string[]>>({
+  const [filters, setFilters] = useState<FilterValues>({
     provinsi: [],
     upt: [],
     tahun_instalasi: [],
@@ -196,7 +197,7 @@ const StationMap = () => {
         console.error("Error fetching station data:", err);
       })
       .finally(() => {
-        loading && setLoading(false);
+        setLoading(false);
       });
   }, []);
 
@@ -212,12 +213,12 @@ const StationMap = () => {
 
     return (
       matchesSearch &&
-      (filters.prioritas.length === 0 || filters.prioritas.includes(station.prioritas)) &&
-      (filters.provinsi.length === 0 || filters.provinsi.includes(station.provinsi)) &&
-      (filters.upt.length === 0 || filters.upt.includes(station.upt_penanggung_jawab)) &&
-      (filters.tahun_instalasi.length === 0 || filters.tahun_instalasi.includes(String(station.tahun_instalasi))) &&
-      (filters.status.length === 0 || filters.status.includes(station.status)) &&
-      (filters.status_accelerometer.length === 0 || filters.status_accelerometer.includes(station.status_accelerometer))
+      (selectedOptions(filters.prioritas).length === 0 || selectedOptions(filters.prioritas).includes(station.prioritas)) &&
+      (selectedOptions(filters.provinsi).length === 0 || selectedOptions(filters.provinsi).includes(station.provinsi)) &&
+      (selectedOptions(filters.upt).length === 0 || selectedOptions(filters.upt).includes(station.upt_penanggung_jawab)) &&
+      (selectedOptions(filters.tahun_instalasi).length === 0 || selectedOptions(filters.tahun_instalasi).includes(String(station.tahun_instalasi))) &&
+      (selectedOptions(filters.status).length === 0 || selectedOptions(filters.status).includes(station.status)) &&
+      (selectedOptions(filters.status_accelerometer).length === 0 || selectedOptions(filters.status_accelerometer).includes(station.status_accelerometer))
     );
   }) : [];
 
@@ -356,7 +357,7 @@ const StationMap = () => {
   ];
 
   const visibleColumnsArray = columns.filter(column => {
-    const key = (column as any).accessorKey;
+    const key = "accessorKey" in column ? column.accessorKey : undefined;
     return key ? visibleColumns[key] : true;
   });
 

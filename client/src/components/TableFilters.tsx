@@ -1,3 +1,4 @@
+import { selectedOptions, type FilterValues } from "../utilities/filterValues";
 import React, { useState, useRef, useMemo } from "react";
 import { Filter, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import DatePicker from "react-datepicker";
@@ -13,8 +14,8 @@ export interface FilterConfig {
 }
 
 interface TableFiltersProps {
-  filters: Record<string, any>;
-  setFilters: React.Dispatch<React.SetStateAction<Record<string, any>>>;
+  filters: FilterValues;
+  setFilters: React.Dispatch<React.SetStateAction<FilterValues>>;
   filterConfig: Record<string, FilterConfig>;
   closeOnClickOutside?: boolean;
   variant?: "popover" | "inline";
@@ -245,7 +246,7 @@ const TableFilters: React.FC<TableFiltersProps> = ({
               >
                 {compactFilters.map((key) => {
                   const config = filterConfig[key];
-                  const activeValues: string[] = filters[key] || [];
+                  const activeValues: string[] = selectedOptions(filters[key]);
 
                   return (
                     <div key={key} className="flex flex-col">
@@ -309,7 +310,7 @@ const TableFilters: React.FC<TableFiltersProps> = ({
                 >
                   {expandableFilters.map((key) => {
                     const config = filterConfig[key];
-                    const activeValues: string[] = filters[key] || [];
+                    const activeValues: string[] = selectedOptions(filters[key]);
                     const isSubOpen = activeSubDropdown === key;
                     const query = (searchQueries[key] || "").toLowerCase();
 
@@ -478,7 +479,7 @@ const TableFilters: React.FC<TableFiltersProps> = ({
                           {config.label}:
                         </label>
                         <DatePicker
-                          selected={filters[key] || null}
+                          selected={filters[key] instanceof Date ? filters[key] : null}
                           onChange={(date: Date | null) =>
                             setFilters((prev) => ({ ...prev, [key]: date }))
                           }

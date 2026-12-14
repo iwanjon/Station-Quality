@@ -81,10 +81,10 @@ const StationTimeSeries = ({ stationCode }: { stationCode: string }) => {
       setLoading(true);
       setError(null);
       try {
-        const res = await axiosServer.get(
+        const res = await axiosServer.get<QCData[]>(
           `/api/qc/data/detail/7days/${stationCode}`
         );
-        const normalized: QCData[] = (res.data || []).map((d: any) => ({
+        const normalized: QCData[] = (res.data || []).map((d) => ({
           ...d,
           rms: Number(d.rms ?? 0),
           amplitude_ratio: Number(d.amplitude_ratio ?? 0),
@@ -108,7 +108,7 @@ const StationTimeSeries = ({ stationCode }: { stationCode: string }) => {
         });
 
         setQcData(normalized);
-      } catch (err) {
+      } catch {
         setError("Gagal memuat data timeseries untuk stasiun ini.");
       } finally {
         setLoading(false);
@@ -143,7 +143,7 @@ const StationTimeSeries = ({ stationCode }: { stationCode: string }) => {
     textAnchor: "end",
     height: 50,
     interval: 0,
-  };
+  } as const;
 
   // --- LOGIC PENENTUAN PRIORITAS CHANNEL ---
   const activeChannels = useMemo(() => {

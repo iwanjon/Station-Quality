@@ -1,3 +1,4 @@
+import { selectedOptions, type FilterValues } from "../utilities/filterValues";
 import { useEffect, useState, useMemo } from "react";
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from "chart.js";
 import MainLayout from "../layouts/MainLayout.tsx";
@@ -29,7 +30,7 @@ const StationQuality = () => {
   const [qcSummaryData, setQcSummaryData] = useState<QCSummary[]>([]);
   const [siteQualityMap, setSiteQualityMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
-  const [filters, setFilters] = useState<Record<string, any>>({});
+  const [filters, setFilters] = useState<FilterValues>({});
   const [filterConfig, setFilterConfig] = useState<Record<string, FilterConfig>>({});
   const [globalFilter, setGlobalFilter] = useState<string>("");
 
@@ -164,14 +165,14 @@ const StationQuality = () => {
 
   // --- FILTERING ---
   const filteredData = useMemo(() => {
-    const activeFilterKeys = Object.keys(filters).filter(key => filters[key] && filters[key].length > 0);
+    const activeFilterKeys = Object.keys(filters).filter(key => selectedOptions(filters[key]).length > 0);
     let dataSource = allMergedData;
 
     if (activeFilterKeys.length > 0) {
       dataSource = dataSource.filter(station =>
         activeFilterKeys.every(key => {
            const val = String(station[key as keyof StationDataComplete]);
-           return filters[key].includes(val);
+           return selectedOptions(filters[key]).includes(val);
         })
       );
     }
@@ -208,7 +209,7 @@ const StationQuality = () => {
     }));
 
     const headers = Object.keys(dataToDownload[0]).join(",");
-    const csvContent = headers + "\n" + dataToDownload.map((row: any) =>
+    const csvContent = headers + "\n" + dataToDownload.map((row) =>
       Object.values(row)
         .map((val) => (typeof val === "string" ? `"${val.replace(/"/g, '""')}"` : val))
         .join(",")

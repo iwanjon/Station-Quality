@@ -103,12 +103,6 @@ const SingleWaveformCard: React.FC<SingleWaveformCardProps> = ({
     [formattedDate]
   );
 
-  // Reset loading/error state whenever the target image URL changes.
-  useEffect(() => {
-    setIsLoading(true);
-    setHasError(false);
-  }, [imageUrl]);
-
   const handleDownload = (e: React.MouseEvent) => {
     e.stopPropagation();
     const link = document.createElement("a");
@@ -249,6 +243,16 @@ export const WebicorderSection: React.FC<WebicorderSectionProps> = ({
     let isMounted = true;
     if (!stationCode) return;
 
+    const updateChannels = (channels: string[]) => {
+      setStationChannels(channels);
+      setSelectedChannel(previous => {
+        const valid = previous.endsWith("*")
+          ? channels.some(channel => channel.startsWith(previous.slice(0, -1)))
+          : channels.includes(previous);
+        return valid ? previous : "*";
+      });
+    };
+
     const fetchStationChannels = async () => {
       try {
         const res = await axiosServer.get(
@@ -258,7 +262,7 @@ export const WebicorderSection: React.FC<WebicorderSectionProps> = ({
 
         const data = Array.isArray(res.data) ? res.data : [];
         const rawChannels = data
-          .map((d: any) => (d.channel ? String(d.channel).toUpperCase() : ""))
+          .map((d: { channel?: string }) => (d.channel ? String(d.channel).toUpperCase() : ""))
           .filter(Boolean);
 
         // Find the highest priority channel group available in the response
@@ -281,11 +285,11 @@ export const WebicorderSection: React.FC<WebicorderSectionProps> = ({
           new Set([...detectedDailyChannels, ...ACCELEROMETER_CHANNELS])
         ).sort();
 
-        setStationChannels(combined);
+        updateChannels(combined);
       } catch {
         if (!isMounted) return;
         // On error or 404, fallback to standard daily channels + HN channels
-        setStationChannels(["SHE", "SHN", "SHZ", ...ACCELEROMETER_CHANNELS].sort());
+        updateChannels(["SHE", "SHN", "SHZ", ...ACCELEROMETER_CHANNELS].sort());
       }
     };
 
@@ -316,21 +320,7 @@ export const WebicorderSection: React.FC<WebicorderSectionProps> = ({
     return { groupOptions, individualOptions };
   }, [stationChannels]);
 
-  // Validate selectedChannel when station channels change
-  useEffect(() => {
-    if (selectedChannel === "*") return;
-    if (selectedChannel.endsWith("*")) {
-      const prefix = selectedChannel.slice(0, -1);
-      const exists = stationChannels.some((c) => c.startsWith(prefix));
-      if (!exists && stationChannels.length > 0) {
-        setSelectedChannel("*");
-      }
-    } else {
-      if (stationChannels.length > 0 && !stationChannels.includes(selectedChannel)) {
-        setSelectedChannel("*");
-      }
-    }
-  }, [stationChannels, selectedChannel]);
+
 
   // Determine list of channel codes to render based on selection
   const channelsToDisplay = useMemo((): string[] => {

@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/useAuthStore';
@@ -35,14 +36,14 @@ const Login = () => {
       } else {
         setError(response.data.message || 'Invalid login response from server.');
       }
-    } catch (err: any) {
-      if (err.response) {
+    } catch (err) {
+      if (isAxiosError<{ message?: string; error?: string }>(err) && err.response) {
         setError(
           err.response?.data?.message ||
           err.response?.data?.error ||
           'Login failed. Bad request.'
         );
-      } else if (err.request) {
+      } else if (isAxiosError(err) && err.request) {
         setError('No response from server. Check if the backend is running.');
       } else {
         setError('An unexpected error occurred while setting up the request.');

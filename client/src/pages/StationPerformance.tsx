@@ -1,3 +1,4 @@
+import { selectedOptions, type FilterValues } from "../utilities/filterValues";
 // src/pages/StationPerformance.tsx
 
 import { useEffect, useState, useMemo } from "react";
@@ -53,7 +54,7 @@ const StationPerformance = () => {
   // Fetched but not displayed (finding C3).
   const [, setSiteQualityMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
-  const [filters, setFilters] = useState<Record<string, any>>({});
+  const [filters, setFilters] = useState<FilterValues>({});
   const [filterConfig, setFilterConfig] = useState<Record<string, FilterConfig>>({});
   const [globalFilter, setGlobalFilter] = useState<string>("");
 
@@ -137,10 +138,10 @@ const StationPerformance = () => {
   }, [stationData, qcSummaryData]);
 
   const filteredData = useMemo(() => {
-    const activeKeys = Object.keys(filters).filter((k) => filters[k] && filters[k].length > 0);
+    const activeKeys = Object.keys(filters).filter((k) => selectedOptions(filters[k]).length > 0);
     let ds = dataStasiunLengkap;
     if (activeKeys.length > 0) {
-      ds = ds.filter((station) => activeKeys.every((key) => filters[key].includes(station[key as keyof StationMetadata])));
+      ds = ds.filter((station) => activeKeys.every((key) => selectedOptions(filters[key]).includes(String(station[key as keyof StationMetadata]))));
     }
     if (globalFilter && globalFilter.trim() !== "") {
       const s = globalFilter.toLowerCase();

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useTransition } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import MainLayout from "../layouts/MainLayout";
 import { StationSelect } from "../components/StationSelect";
@@ -8,19 +8,8 @@ const PerformanceDetail: React.FC = () => {
   const { stationCode } = useParams<{ stationCode: string }>();
   const navigate = useNavigate();
 
-  const [selectedStation, setSelectedStation] = useState<string | undefined>(stationCode);
-  const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
-
+  const [isTransitioning, startTransition] = useTransition();
   const stationList = useStationCodes(stationCode, "/performance-detail");
-
-  useEffect(() => {
-    if (stationCode) {
-      setSelectedStation(stationCode);
-      setIsTransitioning(false);
-    }
-  }, [stationCode]);
-
-  // DIHAPUS: Blok ini tidak diperlukan lagi karena gambar ada di /public
 
   const plotSpecs = [
     { folder: 'mean_resP_map', title: 'Mean resP amp', fileName: (code: string) => `${code}_mean_resP_amp.png` },
@@ -48,11 +37,10 @@ const PerformanceDetail: React.FC = () => {
             <StationSelect
               label="Station"
               size="wide"
-              value={selectedStation ?? ""}
+              value={stationCode ?? ""}
               codes={stationList}
               onSelect={(code) => {
-                setIsTransitioning(true);
-                if (code) navigate(`/performance-detail/${code}`);
+                if (code) startTransition(() => navigate(`/performance-detail/${code}`));
               }}
             />
           </div>
@@ -66,7 +54,7 @@ const PerformanceDetail: React.FC = () => {
             const row3 = plotSpecs.slice(6, 8);
 
             const renderTile = (spec: { folder: string; title: string; fileName: (code: string) => string }) => {
-              const codeForLookup = selectedStation || stationCode;
+              const codeForLookup = stationCode;
 
               const src = getPlotUrl(codeForLookup, spec.folder, spec.fileName);
 

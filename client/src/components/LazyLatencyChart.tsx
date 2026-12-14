@@ -65,7 +65,7 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
                   });
                 break;
               }
-            } catch (err) {
+            } catch {
               // Abaikan error dan coba prefix selanjutnya
             }
           }
@@ -102,7 +102,7 @@ const LazyLatencyChart = ({ stationCode }: { stationCode?: string }) => {
     textAnchor: "end",
     height: 50,
     interval: 'preserveStartEnd',
-  };
+  } as const;
 
   return (
     <div ref={ref} className="bg-white p-3 rounded-xl shadow mb-4">
