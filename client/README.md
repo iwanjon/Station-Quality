@@ -1,69 +1,43 @@
-# React + TypeScript + Vite
+# Station Quality Client
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+This React, TypeScript, and Vite app is the browser dashboard for BMKG seismic stations. The home page summarizes station health. Signed-in users can explore station maps, daily data quality, availability, performance plots, instrument history, and station records. Edit controls depend on the permissions granted by the Express API.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+Use Node.js 22.12 or later and start the [Express server](../server/readme.md) on port 5000. From `client/`:
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      ...tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      ...tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      ...tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```powershell
+npm ci
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Open [http://localhost:5173/](http://localhost:5173/). Vite proxies `/api` to `http://localhost:5000`. If you change the API port locally, update the proxy target in [vite.config.ts](vite.config.ts).
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+Copy [.env.example](.env.example) to `.env` if you need to configure the API origin or optional sidebar links.
 
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+| Setting | Purpose |
+| --- | --- |
+| `VITE_SERVER_BASE_URL` | API origin used in a production build. Leave it empty when the web server serves the client and forwards `/api` on the same origin. |
+| `VITE_INVENTARIS_ALAT_URL` | Link to the equipment inventory. |
+| `VITE_WAVEFORM_VIEWER_URL` | Link to the external waveform viewer. |
+
+Vite bundles `VITE_*` values into the browser app. Put secrets in the server configuration. Vite selects development or production from the command, so omit `NODE_ENV=production` from the client `.env`.
+
+## Check and build
+
+```powershell
+npm run lint -- --max-warnings=0
+npm run build
+npm run preview
 ```
+
+The build runs TypeScript checks and writes static files to `dist/`. Preview serves that build locally. It uses the API base URL embedded at build time, so configure that URL or arrange a same-origin API route when checking login and live data. To deploy, serve `dist/` with an SPA fallback to `index.html` so routes such as `/station-map` also work when opened directly.
+
+## Where to make changes
+
+| Path | Responsibility |
+| --- | --- |
+| [src/routes/index.tsx](src/routes/index.tsx) | Page routes and protected pages |
+| [src/pages](src/pages) and [src/components](src/components) | Page screens and shared components |
+| [src/utilities/AxiosServer.tsx](src/utilities/AxiosServer.tsx) | API requests, cookies, and expired-session handling |
+| [public/plot](public/plot) | Static station performance plots |

@@ -15,15 +15,17 @@ import { CHANNEL_PRIORITIES, CHANNELS_API } from "../utilities/channels";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
 import { StationSelect } from "../components/StationSelect";
 
+type DailyQcRow = { channel: string } & Record<string, string | number | null>;
+
 const StationDaily = () => {
-  let { stationCode } = useParams<{ stationCode: string }>();
+  const { stationCode } = useParams<{ stationCode: string }>();
   const navigate = useNavigate();
   const [stationList, setStationList] = useState<string[]>([]);
   const [selectedStation, setSelectedStation] = useState(stationCode || '');
   const [stationMeta, setStationMeta] = useState<StationData | null>(null);
   const yesterday = dayjs().subtract(1, "day").format("YYYY-MM-DD");
   const [selectedDate, setSelectedDate] = useState(yesterday);
-  const [tableData, setTableData] = useState<any[]>([]);
+  const [tableData, setTableData] = useState<DailyQcRow[]>([]);
   const [loadingTable, setLoadingTable] = useState(false);
   const [siteQualityData, setSiteQualityData] = useState<SiteQualityData | null>(null);
   const [, setLoadingSiteQuality] = useState(true);
@@ -96,9 +98,9 @@ const StationDaily = () => {
   useEffect(() => {
     if (!selectedStation || !selectedDate) { setTableData([]); return; }
     setLoadingTable(true);
-    axiosServer.get(`/api/qc/data/detail/${selectedStation}/${selectedDate}`).then((res) => {
+    axiosServer.get<DailyQcRow[]>(`/api/qc/data/detail/${selectedStation}/${selectedDate}`).then((res) => {
       const data = res.data || [];
-      const availableChannels = data.map((d: any) => d.channel);
+      const availableChannels = data.map((d) => d.channel);
 
       // Find the highest priority channel group available in the response
       let activeChannels = ["SHE", "SHN", "SHZ"]; // Fallback default
@@ -110,8 +112,8 @@ const StationDaily = () => {
       }
 
       const rows = activeChannels.map((ch) => {
-        const rowData = data.find((d: any) => d.channel === ch);
-        return { channel: ch, ...rowData };
+        const rowData = data.find((d) => d.channel === ch);
+        return rowData ?? { channel: ch };
       });
       setTableData(rows);
     }).catch(() => setTableData([])).finally(() => setLoadingTable(false));
@@ -139,7 +141,7 @@ const StationDaily = () => {
       });
   }, [selectedDate, selectedStation]);
 
-  useEffect(() => { setSelectedDate(yesterday); }, [selectedStation]);
+  useEffect(() => { setSelectedDate(dayjs().subtract(1, "day").format("YYYY-MM-DD")); }, [selectedStation]);
 
   const handleStationChange = (newStationCode: string) => {
     if (newStationCode !== stationCode) {

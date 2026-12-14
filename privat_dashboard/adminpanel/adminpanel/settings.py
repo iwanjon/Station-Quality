@@ -44,8 +44,11 @@ DEBUG = DEBUG
 # ALLOWED_HOSTS = []
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[])
 
-# Tell Django it is mounted under a specific path by Apache
-FORCE_SCRIPT_NAME = '/private/admin'
+# Apache supplies the mount path separately. runserver matches it in the URLconf.
+running_locally = os.environ.get('STATION_ADMIN_RUNSERVER') == '1'
+script_name = env('DJANGO_SCRIPT_NAME', default='' if running_locally else '/private/admin').strip('/')
+FORCE_SCRIPT_NAME = f'/{script_name}' if script_name and not running_locally else None
+ADMIN_URL_PREFIX = f'{script_name}/' if script_name and running_locally else ''
 
 # Also ensure it knows to look for the original host header
 USE_X_FORWARDED_HOST = True
@@ -152,7 +155,7 @@ USE_TZ = True
 
 # STATIC_URL = 'static/'
 # Update this so the admin panel doesn't look like broken text
-STATIC_URL = '/private/admin/static/'
+STATIC_URL = f'/{script_name}/static/' if script_name else '/static/'
 
 # Add this line! It tells Django where to gather the files.
 STATIC_ROOT = os.path.join(BASE_DIR, 'static_root')
