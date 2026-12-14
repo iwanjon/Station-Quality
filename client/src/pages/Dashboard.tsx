@@ -92,7 +92,7 @@ const Dashboard = () => {
   // Fetched but not displayed (finding C7).
   const [, setStackedBarData] = useState<StackedBarData[]>([]);
 
-  const [availabilityData, setAvailabilityData] = useState<Record<string, any>>({});
+  const [availabilityData, setAvailabilityData] = useState<Record<string, { availability: number | null }[]>>({});
   const [selectedDate] = useState<Date>(
     () => dayjs().subtract(1, "day").startOf("day").toDate()
   );
@@ -309,7 +309,7 @@ const Dashboard = () => {
   ];
 
   const visibleColumnsArray = columns.filter(column => {
-    const key = (column as any).accessorKey;
+    const key = "accessorKey" in column ? column.accessorKey : undefined;
     return key ? visibleColumns[key] : true;
   });
 
@@ -643,7 +643,7 @@ const Dashboard = () => {
       categories[station.availability_key ?? NO_DATA_RANGE.key] += 1;
     });
     return Object.entries(categories)
-      .filter(([_, value]) => value > 0)
+      .filter(([, value]) => value > 0)
       .map(([name, value]) => ({ name, value }));
   }, [filteredTableData]);
 

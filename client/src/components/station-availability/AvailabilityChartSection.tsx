@@ -1,4 +1,5 @@
 import {
+  type TooltipContentProps,
   BarChart,
   Bar,
   LineChart,
@@ -70,7 +71,7 @@ const AvailabilityChartSection = ({
     active,
     payload,
     label,
-  }: any) => {
+  }: TooltipContentProps<number | string | (number | string)[], string | number>) => {
     if (!active || !payload?.length) return null;
 
     const point = payload[0]?.payload as ChartDataPoint | undefined;

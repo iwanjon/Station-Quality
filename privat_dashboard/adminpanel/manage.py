@@ -6,6 +6,8 @@ import sys
 
 def main():
     """Run administrative tasks."""
+    if sys.argv[1:2] == ['runserver']:
+        os.environ['STATION_ADMIN_RUNSERVER'] = '1'
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'adminpanel.settings')
     try:
         from django.core.management import execute_from_command_line

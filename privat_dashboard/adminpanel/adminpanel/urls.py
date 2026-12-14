@@ -14,9 +14,15 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
+from django.conf import settings
 from django.contrib import admin
 from django.urls import path
+from django.views.generic import RedirectView
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    path(f'{settings.ADMIN_URL_PREFIX}admin/', admin.site.urls),
 ]
+
+# Apache strips the mount path before passing the request to Django.
+if settings.ADMIN_URL_PREFIX or settings.FORCE_SCRIPT_NAME:
+    urlpatterns.append(path(settings.ADMIN_URL_PREFIX, RedirectView.as_view(pattern_name='admin:index')))

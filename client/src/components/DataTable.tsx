@@ -110,6 +110,7 @@ function DataTable<TData extends object>({
   manualGlobalFilter = false,
   pageResetKey,
 }: DataTableProps<TData>) {
+  "use no memo"; // TanStack Table exposes mutable state through a stable table instance.
   const labels = { ...INDONESIAN_TABLE_LABELS, ...labelOverrides };
   const [sorting, setSorting] = React.useState<SortingState>(initialSorting ?? []);
 
@@ -154,6 +155,7 @@ function DataTable<TData extends object>({
 
   const [pageInput, setPageInput] = React.useState("");
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- This component opts out of memoization above.
   const table = useReactTable({
     data,
     columns,
@@ -257,7 +259,7 @@ function DataTable<TData extends object>({
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>
                 {headerGroup.headers.map((header) => {
-                  const isSticky = (header.column.columnDef.meta as any)?.sticky;
+                  const isSticky = (header.column.columnDef.meta as { sticky?: boolean } | undefined)?.sticky;
                   const stickyLeft = stickyLeftOffsets[header.column.id] ?? 0;
                   return (
                     <th
@@ -326,8 +328,9 @@ function DataTable<TData extends object>({
               table.getRowModel().rows.map((row) => (
                 <tr key={row.id} className="hover:bg-gray-50">
                   {row.getVisibleCells().map((cell) => {
-                    const isSticky = (cell.column.columnDef.meta as any)?.sticky;
-                    const noPadding = (cell.column.columnDef.meta as any)?.noPadding;
+                    const meta = cell.column.columnDef.meta as { sticky?: boolean; noPadding?: boolean } | undefined;
+                    const isSticky = meta?.sticky;
+                    const noPadding = meta?.noPadding;
                     const stickyLeft = stickyLeftOffsets[cell.column.id] ?? 0;
                     // A column may colour its whole cell: meta.cellStyle(row) gives the cell's style.
                     const cellStyle = (

@@ -1,3 +1,4 @@
+import { selectedOptions, type FilterValues } from "../utilities/filterValues";
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import MainLayout from "../layouts/MainLayout";
@@ -19,15 +20,20 @@ import MonthPicker from "../components/MonthPicker";
 interface AvailabilityCacheEntry {
   apiResponse: APIResponse;
   apiInfo: ApiInfo;
-  processedStations: Station[];
 }
 
 // Module-level RAM in-memory cache to ensure instant back-and-forth page transitions
 // Persists in browser memory across React component mount / unmount lifecycles
 const memoryAvailabilityCache = new Map<string, AvailabilityCacheEntry>();
 let memoryStationMetaMap: Map<string, StationMetadata> | null = null;
-let savedViewMode: ViewMode = "monthly";
-let savedDailyMonth: { year: number; month: number } | null = null;
+type Month = { year: number; month: number };
+
+function monthInRange(month: Month | null, range: DateRange): Month {
+  const index = month && month.year * 12 + month.month;
+  if (month && index !== null && index >= range.startYear * 12 + range.startMonth &&
+      index <= range.endYear * 12 + range.endMonth) return month;
+  return { year: range.endYear, month: range.endMonth };
+}
 
 // Renamed from "stationAvailabilityDate" so that ranges saved by the old text inputs are ignored.
 const DATE_RANGE_KEY = "stationAvailabilityRange";
@@ -38,7 +44,7 @@ function getInitialDateRange(): DateRange {
   if (saved) {
     try {
       return JSON.parse(saved);
-    } catch (e) {
+    } catch {
       console.error("Failed to parse saved date, falling back to default");
     }
   }
@@ -67,58 +73,46 @@ function getAvailabilityCacheKey(range: DateRange): string {
 
 const StationAvailability = () => {
   const [selectedMonth, setSelectedMonth] = useState<DateRange>(() => getInitialDateRange());
-  const initialCacheKey = useMemo(() => getAvailabilityCacheKey(selectedMonth), [selectedMonth]);
-  const initialCache = memoryAvailabilityCache.get(initialCacheKey);
+  const rangeKey = useMemo(() => getAvailabilityCacheKey(selectedMonth), [selectedMonth]);
+  const cachedRange = memoryAvailabilityCache.get(rangeKey);
 
-  const [data, setData] = useState<Station[]>(() => initialCache?.processedStations || []);
-  const [rawApiResponse, setRawApiResponse] = useState<APIResponse | null>(() => initialCache?.apiResponse || null);
+  const [loadedRange, setLoadedRange] = useState<{ key: string; entry: AvailabilityCacheEntry | null } | null>(null);
+  const entry = cachedRange ?? (loadedRange?.key === rangeKey ? loadedRange.entry : null);
+  const loading = !cachedRange && loadedRange?.key !== rangeKey;
+  const apiInfo = entry?.apiInfo;
   const [stationMetaMap, setStationMetaMap] = useState<Map<string, StationMetadata>>(() => memoryStationMetaMap || new Map());
-  const [loading, setLoading] = useState<boolean>(() => !initialCache);
-  const [apiInfo, setApiInfo] = useState<ApiInfo | null>(() => initialCache?.apiInfo || null);
+  const data = useMemo(() => entry
+    ? processStationData(entry.apiResponse, selectedMonth, stationMetaMap)
+    : [], [entry, selectedMonth, stationMetaMap]);
 
   // View Mode: "monthly" (default) or "daily" - preserves user selection across navigation
-  const [viewMode, setViewMode] = useState<ViewMode>(savedViewMode);
-
-  // Selected month for daily view mode - preserves user selection across navigation
-  const [dailyMonth, setDailyMonth] = useState<{ year: number; month: number }>(() => {
-    if (savedDailyMonth) return savedDailyMonth;
-    return {
-      year: selectedMonth.endYear,
-      month: selectedMonth.endMonth,
-    };
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    sessionStorage.getItem("stationAvailabilityViewMode") === "daily" ? "daily" : "monthly"
+  );
+  const [dailyMonth, setDailyMonth] = useState<Month>(() => {
+    const saved = sessionStorage.getItem("stationAvailabilityDailyMonth");
+    try {
+      return monthInRange(saved ? JSON.parse(saved) : null, selectedMonth);
+    } catch {
+      return monthInRange(null, selectedMonth);
+    }
   });
 
-  const handleViewModeChange = (mode: ViewMode) => {
-    savedViewMode = mode;
-    setViewMode(mode);
+  const changeRange = (range: DateRange) => {
+    setSelectedMonth(range);
+    setDailyMonth(month => monthInRange(month, range));
   };
 
-  const handleDailyMonthSelect = (dm: { year: number; month: number }) => {
-    savedDailyMonth = dm;
-    setDailyMonth(dm);
-  };
+  useEffect(() => {
+    sessionStorage.setItem("stationAvailabilityViewMode", viewMode);
+    sessionStorage.setItem("stationAvailabilityDailyMonth", JSON.stringify(dailyMonth));
+  }, [viewMode, dailyMonth]);
 
   // State and ref for Daily Month selector dropdown with click-outside listener
   const [isMonthDropdownOpen, setIsMonthDropdownOpen] = useState<boolean>(false);
   const monthDropdownRef = useRef<HTMLDivElement>(null);
 
   useClickOutside(monthDropdownRef, () => setIsMonthDropdownOpen(false), isMonthDropdownOpen);
-
-  // Keep dailyMonth in bounds whenever selectedMonth changes
-  useEffect(() => {
-    const currentDailyTime = dailyMonth.year * 12 + dailyMonth.month;
-    const startTime = selectedMonth.startYear * 12 + selectedMonth.startMonth;
-    const endTime = selectedMonth.endYear * 12 + selectedMonth.endMonth;
-
-    if (currentDailyTime < startTime || currentDailyTime > endTime) {
-      const fallback = {
-        year: selectedMonth.endYear,
-        month: selectedMonth.endMonth,
-      };
-      savedDailyMonth = fallback;
-      setDailyMonth(fallback);
-    }
-  }, [selectedMonth, dailyMonth]);
 
   useEffect(() => {
     sessionStorage.setItem(DATE_RANGE_KEY, JSON.stringify(selectedMonth));
@@ -127,7 +121,6 @@ const StationAvailability = () => {
   // Fetch station metadata (Prioritas, UPT, Provinsi, Jaringan) for enriched filtering
   useEffect(() => {
     if (memoryStationMetaMap && memoryStationMetaMap.size > 0) {
-      setStationMetaMap(memoryStationMetaMap);
       return;
     }
 
@@ -136,7 +129,7 @@ const StationAvailability = () => {
       .then((res) => {
         if (Array.isArray(res.data)) {
           const map = new Map<string, StationMetadata>();
-          res.data.forEach((s: any) => {
+          res.data.forEach((s: StationMetadata) => {
             map.set(s.kode_stasiun, {
               kode_stasiun: s.kode_stasiun,
               prioritas: s.prioritas || "-",
@@ -148,36 +141,6 @@ const StationAvailability = () => {
           memoryStationMetaMap = map;
           setStationMetaMap(map);
 
-          // Immediately enrich active stations in state with fetched metadata
-          setData((prev) => {
-            if (!prev.length) return prev;
-            return prev.map((station) => {
-              const meta = map.get(station.kode);
-              if (!meta) return station;
-              return {
-                ...station,
-                prioritas: meta.prioritas || station.prioritas || "-",
-                upt_penanggung_jawab: meta.upt_penanggung_jawab || station.upt_penanggung_jawab || "-",
-                provinsi: meta.provinsi || station.provinsi || "-",
-                jaringan: meta.jaringan || station.jaringan || "-",
-              };
-            });
-          });
-
-          // Also enrich all existing entries in RAM cache to avoid stale metadata on cache hits
-          memoryAvailabilityCache.forEach((entry) => {
-            entry.processedStations = entry.processedStations.map((station) => {
-              const meta = map.get(station.kode);
-              if (!meta) return station;
-              return {
-                ...station,
-                prioritas: meta.prioritas || station.prioritas || "-",
-                upt_penanggung_jawab: meta.upt_penanggung_jawab || station.upt_penanggung_jawab || "-",
-                provinsi: meta.provinsi || station.provinsi || "-",
-                jaringan: meta.jaringan || station.jaringan || "-",
-              };
-            });
-          });
         }
       })
       .catch((err) => {
@@ -185,32 +148,8 @@ const StationAvailability = () => {
       });
   }, []);
 
-  // Re-process stations whenever raw API data or station metadata updates
-  useEffect(() => {
-    if (rawApiResponse && rawApiResponse.data) {
-      const currentMeta = stationMetaMap.size > 0 ? stationMetaMap : (memoryStationMetaMap || new Map());
-      const processed = processStationData(rawApiResponse, selectedMonth, currentMeta);
-      setData(processed);
-    } else if (data.length > 0 && stationMetaMap.size > 0) {
-      // If data is already populated, enrich with updated metadata
-      setData((prev) =>
-        prev.map((station) => {
-          const meta = stationMetaMap.get(station.kode);
-          if (!meta) return station;
-          return {
-            ...station,
-            prioritas: meta.prioritas || station.prioritas || "-",
-            upt_penanggung_jawab: meta.upt_penanggung_jawab || station.upt_penanggung_jawab || "-",
-            provinsi: meta.provinsi || station.provinsi || "-",
-            jaringan: meta.jaringan || station.jaringan || "-",
-          };
-        })
-      );
-    }
-  }, [stationMetaMap, rawApiResponse, selectedMonth]);
-
   // Active filters: Availability Category, Prioritas, UPT, Provinsi, Jaringan (persisted in sessionStorage)
-  const [filters, setFilters] = useState<Record<string, string[]>>(() => {
+  const [filters, setFilters] = useState<FilterValues>(() => {
     try {
       const saved = sessionStorage.getItem("stationAvailabilityFilters");
       if (saved) return JSON.parse(saved);
@@ -231,30 +170,30 @@ const StationAvailability = () => {
   const filteredData = useMemo(() => {
     return data.filter((item) => {
       // 1. Rata-rata Availability filter (based on row average, not individual cells)
-      if (filters.availabilityCategory && filters.availabilityCategory.length > 0) {
+      if (selectedOptions(filters.availabilityCategory).length > 0) {
         const average = getStationRowAverage(item, viewMode, dailyMonth);
         const category = getAvailabilityCategoryForValue(average);
-        if (!filters.availabilityCategory.includes(category)) return false;
+        if (!selectedOptions(filters.availabilityCategory).includes(category)) return false;
       }
 
       // 2. Prioritas filter
-      if (filters.prioritas && filters.prioritas.length > 0) {
-        if (!filters.prioritas.includes(item.prioritas || "")) return false;
+      if (selectedOptions(filters.prioritas).length > 0) {
+        if (!selectedOptions(filters.prioritas).includes(item.prioritas || "")) return false;
       }
 
       // 3. UPT filter
-      if (filters.upt_penanggung_jawab && filters.upt_penanggung_jawab.length > 0) {
-        if (!filters.upt_penanggung_jawab.includes(item.upt_penanggung_jawab || "")) return false;
+      if (selectedOptions(filters.upt_penanggung_jawab).length > 0) {
+        if (!selectedOptions(filters.upt_penanggung_jawab).includes(item.upt_penanggung_jawab || "")) return false;
       }
 
       // 4. Provinsi filter
-      if (filters.provinsi && filters.provinsi.length > 0) {
-        if (!filters.provinsi.includes(item.provinsi || "")) return false;
+      if (selectedOptions(filters.provinsi).length > 0) {
+        if (!selectedOptions(filters.provinsi).includes(item.provinsi || "")) return false;
       }
 
       // 5. Jaringan filter
-      if (filters.jaringan && filters.jaringan.length > 0) {
-        if (!filters.jaringan.includes(item.jaringan || "")) return false;
+      if (selectedOptions(filters.jaringan).length > 0) {
+        if (!selectedOptions(filters.jaringan).includes(item.jaringan || "")) return false;
       }
 
       return true;
@@ -329,17 +268,8 @@ const StationAvailability = () => {
   useEffect(() => {
     const cacheKey = getAvailabilityCacheKey(selectedMonth);
 
-    // 1. Check in-memory RAM cache first (instant 0ms response, no spinner)
-    if (memoryAvailabilityCache.has(cacheKey)) {
-      const cached = memoryAvailabilityCache.get(cacheKey)!;
-      setRawApiResponse(cached.apiResponse);
-      setApiInfo(cached.apiInfo);
-      setData(cached.processedStations);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
+    if (memoryAvailabilityCache.has(cacheKey)) return;
+    let active = true;
 
     const firstDayOfRange = new Date(selectedMonth.startYear, selectedMonth.startMonth, 1);
     const lastDayOfRange = new Date(selectedMonth.endYear, selectedMonth.endMonth + 1, 0);
@@ -355,6 +285,7 @@ const StationAvailability = () => {
         },
       })
       .then((res) => {
+        if (!active) return;
         const apiResponse: APIResponse = res.data;
 
         if (apiResponse && apiResponse.success && apiResponse.data) {
@@ -365,31 +296,20 @@ const StationAvailability = () => {
             dateRange: `${apiResponse.meta?.dateRange?.start_date || start_date} to ${apiResponse.meta?.dateRange?.end_date || end_date}`
           };
 
-          setRawApiResponse(apiResponse);
-          setApiInfo(newApiInfo);
-
-          // Process and set stations immediately using freshest metadata available
-          const currentMeta = stationMetaMap.size > 0 ? stationMetaMap : (memoryStationMetaMap || new Map());
-          const processed = processStationData(apiResponse, selectedMonth, currentMeta);
-          setData(processed);
-
-          // Store in in-memory RAM cache (persists throughout browser session with no 5MB limit)
-          memoryAvailabilityCache.set(cacheKey, {
-            apiResponse,
-            apiInfo: newApiInfo,
-            processedStations: processed,
-          });
+          const entry = { apiResponse, apiInfo: newApiInfo };
+          memoryAvailabilityCache.set(cacheKey, entry);
+          setLoadedRange({ key: cacheKey, entry });
         } else {
-          setRawApiResponse(null);
-          setData([]);
+          setLoadedRange({ key: cacheKey, entry: null });
         }
       })
       .catch((err) => {
+        if (!active) return;
         console.error("Error fetching availability data:", err);
-        setRawApiResponse(null);
-        setData([]);
-      })
-      .finally(() => setLoading(false));
+        setLoadedRange({ key: cacheKey, entry: null });
+      });
+
+    return () => { active = false; };
   }, [selectedMonth]);
 
   // List of available months for daily view navigation
@@ -424,18 +344,14 @@ const StationAvailability = () => {
   const handlePrevDailyMonth = () => {
     if (!canGoPrevMonth) return;
     setDailyMonth((prev) => {
-      const next = prev.month === 0 ? { year: prev.year - 1, month: 11 } : { year: prev.year, month: prev.month - 1 };
-      savedDailyMonth = next;
-      return next;
+      return prev.month === 0 ? { year: prev.year - 1, month: 11 } : { year: prev.year, month: prev.month - 1 };
     });
   };
 
   const handleNextDailyMonth = () => {
     if (!canGoNextMonth) return;
     setDailyMonth((prev) => {
-      const next = prev.month === 11 ? { year: prev.year + 1, month: 0 } : { year: prev.year, month: prev.month + 1 };
-      savedDailyMonth = next;
-      return next;
+      return prev.month === 11 ? { year: prev.year + 1, month: 0 } : { year: prev.year, month: prev.month + 1 };
     });
   };
 
@@ -691,7 +607,7 @@ const StationAvailability = () => {
                       value={{ year: selectedMonth.startYear, month: selectedMonth.startMonth }}
                       max={{ year: selectedMonth.endYear, month: selectedMonth.endMonth }}
                       onChange={({ year, month }) =>
-                        setSelectedMonth({ ...selectedMonth, startYear: year, startMonth: month })
+                        changeRange({ ...selectedMonth, startYear: year, startMonth: month })
                       }
                     />
                   </div>
@@ -704,7 +620,7 @@ const StationAvailability = () => {
                       min={{ year: selectedMonth.startYear, month: selectedMonth.startMonth }}
                       max={currentMonth}
                       onChange={({ year, month }) =>
-                        setSelectedMonth({ ...selectedMonth, endYear: year, endMonth: month })
+                        changeRange({ ...selectedMonth, endYear: year, endMonth: month })
                       }
                     />
                   </div>
@@ -774,7 +690,7 @@ const StationAvailability = () => {
                 <div className="inline-flex p-0.5 bg-gray-100 rounded-lg border border-gray-200">
                   <button
                     type="button"
-                    onClick={() => handleViewModeChange("monthly")}
+                    onClick={() => setViewMode("monthly")}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${
                       viewMode === "monthly"
                         ? "bg-white text-blue-600 shadow-2xs font-bold"
@@ -786,7 +702,7 @@ const StationAvailability = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleViewModeChange("daily")}
+                    onClick={() => setViewMode("daily")}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${
                       viewMode === "daily"
                         ? "bg-white text-blue-600 shadow-2xs font-bold"
@@ -844,7 +760,7 @@ const StationAvailability = () => {
                               key={`${m.year}-${m.month}`}
                               type="button"
                               onClick={() => {
-                                handleDailyMonthSelect({ year: m.year, month: m.month });
+                                setDailyMonth({ year: m.year, month: m.month });
                                 setIsMonthDropdownOpen(false);
                               }}
                               className={`w-full text-left px-3 py-1.5 text-xs transition flex items-center justify-between ${

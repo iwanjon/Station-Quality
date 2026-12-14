@@ -75,6 +75,16 @@ describe('sensor labels', () => {
     assert.equal(label('Sensor/20260311040821.42196.13', 'IA.BATI.BHZ.2026.070'), 'Unknown');
     assert.equal(label(null, null), 'Unknown');
   });
+
+  test('a saved "Maker model" is shown as saved, not mixed with the response name', () => {
+    const label = (sensor_name, response_name) => sensorLabel(describeSensor({ sensor_name, response_name }));
+    // The response is a template: LUJI's STS-2.5 uses the STS3 response, IBTI's Horizon the Trillium120Q one.
+    assert.equal(label('Streckeisen STS-2.5', 'NRL/Streckeisen/STS3.120.1500/1'), 'Streckeisen STS-2.5');
+    assert.equal(label('Nanometrics Trillium 120 Horizon', 'NRL/Nanometrics/Trillium120Q_g3.120.1203/1'),
+      'Nanometrics Trillium 120 Horizon');
+    assert.equal(label('', 'NRL/Guralp/CMG3T.120.1500/1'), 'Guralp - CMG3T');  // nothing saved: the response
+    assert.equal(label('Datalogger/20210812124112.707195.6', null), 'Unknown');
+  });
 });
 
 describe('image detection', () => {

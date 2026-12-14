@@ -251,7 +251,7 @@ path keys and `JWT_SECRET`; history update endpoints throw if the paths are unse
 | `migrations/`, `database/`, `seeders/data/` | Schema changes, migrator, seeder, schema check |
 | `middlewares/` | `auth.js`, `uploads.js` (all multer setup) |
 | `config/` | `env.js` (shared settings), `database.js` (Sequelize), `redisClient.js` |
-| `utils/` | `sensorLabel.js` (seismometer "name - model" from `paz.name`), `cacheHelper.js`, `response.js`, `dates.js`, `logger.js`, `pathHelper.js`, `validators.js` |
+| `utils/` | `sensorLabel.js` (seismometer label: the saved "Maker model", for older rows maker + model from `paz.name`), `cacheHelper.js`, `response.js`, `dates.js`, `logger.js`, `pathHelper.js`, `validators.js` |
 | `tests/` | `unit`, `database`, `integration`, `security`, `performance`, `helpers` |
 
 Sequelize ORM; the application has no hand written SQL.
@@ -484,7 +484,12 @@ also saves sensor names into `stasiun.sensor_broadband`/`sensor_accelerometer`.
   The FDSN client (`FDSN_URL`, geof.bmkg.go.id, down with HTTP 523 since 2026-11) was removed.
 - The total gain is the overall sensitivity stated in the metadata; the product of the stage gains is
   only the fallback (ObsPy counts the datalogger gain twice in KAPI's file, 3e15 instead of 1.8e9).
-  Sensor names are partly SeisComP ids (`Sensor/2020...`), as in the stored rows.
+  `sensor_name`/`digitizer_name` are "Maker model" from the metadata (`Nanometrics Trillium 120 Horizon`,
+  `Nanometrics Centaur`; model, else type), "" when unknown ("Unavailable", only SeisComP ids). Rows saved
+  before 2026-12-10 hold the maker only or an id (`Sensor/2020...`) until their next update, which replaces
+  them (the names are part of the row key). The response name is only a template (LUJI's STS-2.5 uses the
+  STS3 response), so the server labels with the saved name. Image file names keep letters and digits only;
+  images no row uses any more are deleted after each update.
 - An instrument is in use while its end date is empty or in the future (planned removal): history_app
   sets `status` that way, and the server computes `status` and the sensor columns from `end_date`.
   The `INV_URL` renewal and the missing login are kept by the owner's choice (2026-12-07).

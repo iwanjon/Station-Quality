@@ -81,6 +81,19 @@ describe('stations', () => {
         history('BHZ', 'Nanometrics', 'NRL/Nanometrics/Trillium120Q.120.1500/1', '2026-01-01')
       );
       assert.equal(await listed(), 'Nanometrics - Trillium120Q', 'the newest of the described ones');
+
+      await app.models.StasiunHistory.create(
+        history('SHZ', 'Nanometrics Trillium 120 Horizon', 'NRL/Nanometrics/Trillium120Q.120.1500/1', '2019-01-01')
+      );
+      assert.equal(await listed(), 'Nanometrics Trillium 120 Horizon', 'a saved "Maker model" wins, as saved');
+    });
+
+    test('the accelerometer never shows an internal id', async () => {
+      const { stasiun_id } = await station('AAII');
+      await app.models.StasiunHistory.create(
+        { stasiun_id, channel: 'HNZ', sensor_name: 'Sensor/20211126035547.328771.6', start_date: '2021-01-01' });
+      const row = (await app.anonymous.get('/api/stasiun/public/sensor')).body.find((s) => s.kode_stasiun === 'AAII');
+      assert.equal(row.accelerometer, null);
     });
 
     test('codes are sorted', async () => {

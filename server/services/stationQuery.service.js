@@ -1,7 +1,7 @@
 // Station reads shared by several endpoints.
 import { Op, col, fn, json, literal } from 'sequelize';
 import { Stasiun, StasiunHistory, Provinsi, Upt, Jaringan } from '../models/index.js';
-import { describeSensor, sensorLabel } from '../utils/sensorLabel.js';
+import { describeSensor, isInternalId, sensorLabel } from '../utils/sensorLabel.js';
 
 // A history row is in use while its end date is empty or still ahead. Dates are stored in UTC, and
 // metadata may announce a planned removal with a future end date.
@@ -57,13 +57,14 @@ const latestSensors = async (channels) => {
   });
   const newest = new Map();
   for (const row of rows) {
-    if (!newest.has(row.stasiun_id)) newest.set(row.stasiun_id, row.sensor_name);
+    const name = row.sensor_name && !isInternalId(row.sensor_name) ? row.sensor_name : null;
+    if (!newest.has(row.stasiun_id)) newest.set(row.stasiun_id, name);
   }
   return newest;
 };
 
-// How much a row tells about its sensor.
-const detail = ({ name, model }) => (model ? 2 : 0) + (name ? 1 : 0);
+// How much a row tells about its sensor: a saved "Maker model" tells most.
+const detail = ({ name, model, complete }) => (complete ? 4 : 0) + (model ? 2 : 0) + (name ? 1 : 0);
 
 /**
  * Station id -> "Name - Model" of the seismometer on an active SHZ or BHZ channel. Of several active

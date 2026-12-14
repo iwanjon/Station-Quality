@@ -1,4 +1,5 @@
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
+import type { Plugin } from "chart.js";
 import { Doughnut } from "react-chartjs-2";
 import { type StationDataComplete } from "./types";
 import { STATUS_CONFIG } from "./status";
@@ -34,14 +35,6 @@ export const QualityDonutChart = ({ data }: { data: StationDataComplete[] }) => 
     }));
   }, [data]);
 
-  const totalCount = useMemo(() => {
-    if (!data) return 0;
-    return data.length;
-  }, [data]);
-
-  const totalCountRef = useRef(totalCount);
-  totalCountRef.current = totalCount;
-
   const dataForChart = useMemo(() => ({
     labels: chartData.map(d => d.label),
     datasets: [
@@ -65,9 +58,9 @@ export const QualityDonutChart = ({ data }: { data: StationDataComplete[] }) => 
   }), []);
 
   // Plugin to render center total station count and description label dynamically
-  const centerTextPlugin = useMemo(() => ({
+  const centerTextPlugin = useMemo<Plugin<"doughnut">>(() => ({
     id: 'centerText',
-    afterDatasetsDraw: (chart: any) => {
+    afterDatasetsDraw: (chart) => {
       const { ctx } = chart;
       const meta = chart.getDatasetMeta(0);
       if (!meta || !meta.data || !meta.data.length || !meta.data[0]) return;
@@ -80,10 +73,10 @@ export const QualityDonutChart = ({ data }: { data: StationDataComplete[] }) => 
       const activeTotal: number =
         dataset && Array.isArray(dataset.data)
           ? dataset.data.reduce(
-              (sum: number, val: any) => sum + (Number(val) || 0),
+              (sum, val) => sum + (Number(val) || 0),
               0
             )
-          : totalCountRef.current;
+          : 0;
 
       ctx.save();
       ctx.textAlign = 'center';

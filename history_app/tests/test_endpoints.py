@@ -180,6 +180,80 @@ def test_same_value_tolerates_what_the_columns_round():
     assert same_value(None, None) and not same_value(None, 0)
 
 
+# ---------------------------------------------------------------- sensor and digitizer names
+
+
+def test_names_are_maker_and_model(client, db, metadata):
+    metadata.channels = [
+        channel(sensor="Nanometrics", model="Trillium 120 Horizon", logger="Nanometrics", logger_model="Centaur"),
+        channel(code="HNZ", sensor="Nanometrics", model="Titan Accelerometer", logger="Quanterra"),
+    ]
+    assert update(client).status_code == 204
+    seismometer, accelerometer = rows(db)
+    assert (seismometer.sensor_name, seismometer.digitizer_name) == ("Nanometrics Trillium 120 Horizon", "Nanometrics Centaur")
+    assert (accelerometer.sensor_name, accelerometer.digitizer_name) == ("Nanometrics Titan Accelerometer", "Quanterra")
+
+
+def test_unknown_instruments_are_saved_empty_never_as_internal_ids(client, db, metadata):
+    # BATI's file: no manufacturer, model "Unavailable", only SeisComP ids (the fake sets them on every channel)
+    metadata.channels = [channel(code="BHZ", sensor=None, model="Unavailable", logger=None)]
+    assert update(client).status_code == 204
+    (row,) = rows(db)
+    assert (row.sensor_name, row.digitizer_name) == ("", "")
+    assert update(client).status_code == 204  # and the empty names still find the row again
+    assert [r.history_id for r in rows(db)] == [row.history_id]
+
+
+def test_instrument_name():
+    from core.save_to_db import instrument_name
+    assert instrument_name({"manufacturer": "Streckeisen", "model": "STS-2.5"}) == "Streckeisen STS-2.5"
+    assert instrument_name({"manufacturer": "Guralp", "model": "Guralp CMG-3T"}) == "Guralp CMG-3T"  # no repeat
+    assert instrument_name({"manufacturer": "Quanterra", "model": None}) == "Quanterra"
+    assert instrument_name({"vendor": "Nanometrics", "type": "Centaur"}) == "Nanometrics Centaur"
+    assert instrument_name({"model": " unavailable ", "resource_id": "Sensor/2026"}) == ""
+    assert instrument_name({}) == ""
+
+
+def test_image_file_names_hold_letters_and_digits_only(client, db, metadata):
+    metadata.channels = [channel(code="HNZ", sensor="Kinemetrics", model="Episensor (ES-T, ES-U2) #1 + 50%?")]
+    update(client)
+    (row,) = rows(db)
+    name = row.response_path.rsplit("/", 1)[1]
+    assert name.startswith("AAI_HNZ_KinemetricsEpisensorESTESU21") and name.endswith(".jpg")
+    assert set(name.removesuffix(".jpg")) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+def image_file(row):
+    from conftest import TMP
+    return TMP / "response" / row.response_path.rsplit("/", 1)[1]
+
+
+def test_images_no_row_uses_any_more_are_deleted(client, db, metadata):
+    metadata.channels = [channel(), channel(code="HNZ")]
+    update(client)
+    old = [image_file(r) for r in rows(db)]
+    assert all(f.exists() for f in old)
+
+    metadata.channels = [channel(model="STS-2.5")]  # SHZ renamed (new row, new image), HNZ removed
+    update(client)
+    (new_shz,) = rows(db)
+    assert not any(f.exists() for f in old)
+    assert image_file(new_shz).exists()
+
+    update(client)  # nothing changed: the image stays
+    assert image_file(new_shz).exists()
+
+
+def test_the_new_names_replace_rows_saved_with_the_maker_only(client, db, metadata):
+    """What the first update after this change does to rows saved by the old version."""
+    db.add(StasiunHistory(stasiun_id=1, channel="SHZ", location_code="", sensor_name="Nanometrics",
+                          digitizer_name="Centaur", start_date=datetime(2020, 1, 1)))
+    db.commit()
+    metadata.channels = [channel(model="Trillium 120 Horizon")]
+    assert update(client).status_code == 204
+    assert [r.sensor_name for r in rows(db)] == ["Nanometrics Trillium 120 Horizon"]
+
+
 def test_a_channel_without_response_does_not_stop_the_station(client, db, metadata):
     metadata.channels = [channel(), channel(code="LOG", response=False)]
     assert update(client).status_code == 204

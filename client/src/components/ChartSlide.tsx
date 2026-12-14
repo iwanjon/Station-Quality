@@ -10,7 +10,7 @@ import type { AxisDomain } from "recharts/types/util/types";
 // Definisikan tipe untuk data yang diterima
 type QCData = {
   date: string;
-  [key: string]: any;
+  [key: string]: unknown;
 };
 
 // Definisikan tipe untuk konfigurasi setiap garis
@@ -39,7 +39,7 @@ interface ChartSlideProps {
   };
   height?: number;
   referenceLines?: ReferenceLineConfig[];
-  xAxisProps?: any;
+  xAxisProps?: React.ComponentProps<typeof XAxis>;
 }
 
 const ChartSlide: React.FC<ChartSlideProps> = ({

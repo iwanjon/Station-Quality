@@ -10,6 +10,7 @@ import pandas as pd
 import numpy as np
 from obspy import UTCDateTime, read_inventory
 import io
+import re
 import requests
 import urllib.request
 import os
@@ -615,9 +616,8 @@ def pole_zero_text_formating(_zeros,_poles,gain):
 list_of_symbol=[":","-","_","/",","," ","(",")","[","]","{","}"]
 
 def replace_symbol(word:str):
-    for i in list_of_symbol:
-        word = word.replace(i, "")
-    return word    
+    """Letters and digits only: the result is part of an image file name and its URL."""
+    return re.sub(r"[^A-Za-z0-9]", "", word)    
    
    
 def instrument_meta(inv,sta, save_response=None):
@@ -813,9 +813,7 @@ def get_digitizer_type(dict_data_logger):
     #     datalogger_type = str(dict_data_logger.get("manufacturer")) +"_"+ str(dict_data_logger.get("type"))
     
 
-    datalogger_type = get_priority_value(dict_data_logger, priority_keys)
-
-    return datalogger_type
+    return instrument_name(dict_data_logger)
 
 def get_sensor_type(dict_sensor):
         # sensor_type = ""
@@ -828,18 +826,31 @@ def get_sensor_type(dict_sensor):
         # else:
         #     sensor_type = str(dict_sensor.get("model")) +"_"+ str(dict_sensor.get("type"))
 
-        sensor_type = get_priority_value(dict_sensor, priority_keys)
+        return instrument_name(dict_sensor)
 
-        return sensor_type
 
-priority_keys = ["manufacturer", "vendor", "type", "resource_id"]
+# Placeholders some metadata files put where nothing is known.
+UNKNOWN_TEXT = {"unavailable", "unknown", "none", "null", "n/a", "-"}
 
-def get_priority_value(data, keys):
-    for key in keys:
-        value = data.get(key)
-        if value not in (None, "", []):
-            return value
-    return ""
+
+def known_text(value):
+    text = str(value).strip() if value is not None else ""
+    return "" if text.lower() in UNKNOWN_TEXT else text
+
+
+def instrument_name(equipment: dict) -> str:
+    """ "Maker model" of a sensor or data logger, e.g. "Nanometrics Trillium 120 Horizon".
+
+    The model comes from `model`, else `type`; the maker from `manufacturer`, else `vendor`. Internal
+    SeisComP ids (`resource_id`, such as "Sensor/2026...") are never used: "" when nothing is known.
+    """
+    maker = known_text(equipment.get("manufacturer")) or known_text(equipment.get("vendor"))
+    model = known_text(equipment.get("model")) or known_text(equipment.get("type"))
+    if maker and model.lower().startswith(maker.lower()):
+        return model  # the model already names the maker
+    return " ".join(part for part in (maker, model) if part)
+
+
 
 # def get_data_save_to_db(inv, tr):
 #     channel = tr.stats.channel
