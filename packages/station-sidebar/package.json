@@ -1,0 +1,21 @@
+{
+  "name": "@bmkg/station-sidebar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The sidebar shared by Station Quality and the waveform viewer: one menu, one look.",
+  "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src"
+  ],
+  "peerDependencies": {
+    "react": ">=18"
+  }
+}

@@ -14,6 +14,7 @@ import StationDaily from '../pages/StationDaily';
 import StationMapDetail from '../pages/StationMapDetail';
 import StationHistory from '../pages/StationHistory';
 import PerformanceDetail from '../pages/PerformanceDetail';
+import WaveformViewer from '../pages/WaveformViewer';
 
 import ProtectedRoute from '../components/ProtectedRoute';
 import PersistentSidebarLayout from '../layouts/PersistentSidebarLayout';
@@ -66,6 +67,12 @@ const Router = () => {
           <Route
             path="/station-history/:stationCode"
             element={<StationHistory />}
+          />
+
+          {/* Micro frontend: the waveform viewer app in an iframe */}
+          <Route
+            path="/waveform-viewer"
+            element={<WaveformViewer />}
           />
 
           <Route

@@ -1,0 +1,252 @@
+/* The look of the shared sidebar. Plain CSS (no Tailwind), so every app can
+   use it. Each app may set these variables on the sidebar (style prop):
+     --ss-top     space above the sidebar, e.g. a fixed header (default 0)
+     --ss-z       stacking order (default 50)
+   Colours follow Tailwind's gray-800 / gray-700 / gray-300. */
+
+.ss-sidebar,
+.ss-sidebar * {
+  box-sizing: border-box;
+}
+
+.ss-sidebar {
+  position: fixed;
+  top: var(--ss-top, 0px);
+  bottom: 0;
+  left: 0;
+  z-index: var(--ss-z, 50);
+
+  display: flex;
+  flex-direction: column;
+  width: 64px;
+
+  background: #1f2937;
+  color: #ffffff;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+
+  transition: width 200ms ease;
+}
+
+.ss-sidebar.is-open {
+  width: 240px;
+}
+
+/* Header: brand and open/close button */
+.ss-brand {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  height: 80px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid #374151;
+}
+
+.ss-brand-default {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ss-brand-mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #1f2937;
+}
+
+.ss-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+.ss-brand-text strong,
+.ss-brand-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ss-brand-text strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ss-brand-text span {
+  color: #9ca3af;
+  font-size: 12px;
+}
+
+.ss-toggle {
+  flex-shrink: 0;
+  margin: 0 auto;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ss-sidebar.is-open .ss-toggle {
+  margin: 0 0 0 auto;
+}
+
+.ss-toggle:hover {
+  background: #374151;
+}
+
+.ss-toggle:focus-visible {
+  outline: 2px solid #ffffff;
+}
+
+/* Menu */
+.ss-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-bottom: 1px solid #374151;
+  /* A long menu in a short window scrolls: keep the scrollbar slim and dark */
+  scrollbar-width: thin;
+  scrollbar-color: #4b5563 transparent;
+}
+
+/* Closed: the menu fits, so let the tooltips show beside it. */
+.ss-sidebar:not(.is-open) .ss-nav {
+  overflow: visible;
+}
+
+.ss-footer {
+  flex-shrink: 0;
+  margin-bottom: 8px;
+  padding: 8px;
+}
+
+.ss-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: #d1d5db;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 200ms, color 200ms;
+}
+
+.ss-item:hover,
+.ss-item.is-active,
+.ss-item.is-current {
+  background: #374151;
+  color: #ffffff;
+}
+
+.ss-item.is-danger:hover {
+  background: #dc2626;
+}
+
+/* An item whose app has no address in this app's .env */
+.ss-item.is-disabled,
+.ss-subitem.is-disabled {
+  background: none;
+  color: #6b7280;
+  cursor: not-allowed;
+}
+
+.ss-icon {
+  flex-shrink: 0;
+}
+
+.ss-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ss-sidebar:not(.is-open) .ss-label {
+  display: none;
+}
+
+.ss-chevron {
+  flex-shrink: 0;
+  margin-left: -8px; /* room for "Waveform Viewer" */
+}
+
+/* Name of the item beside the closed sidebar */
+.ss-tooltip {
+  position: absolute;
+  left: 100%;
+  z-index: 10;
+  margin-left: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #111827;
+  color: #ffffff;
+  font-size: 14px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 300ms;
+}
+
+.ss-item:hover .ss-tooltip {
+  opacity: 1;
+}
+
+/* Submenu */
+.ss-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 0 36px;
+  padding-left: 12px;
+  border-left: 1px solid #4b5563;
+}
+
+.ss-subitem {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: #d1d5db;
+  font-size: 14px;
+  text-decoration: none;
+  transition: background-color 200ms, color 200ms;
+}
+
+.ss-subitem:hover,
+.ss-subitem.is-active {
+  background: #374151;
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ss-sidebar,
+  .ss-item,
+  .ss-subitem,
+  .ss-tooltip {
+    transition: none;
+  }
+}

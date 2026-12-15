@@ -15,6 +15,15 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
+    /* The shared sidebar's types, for the type check only. Running and
+       building take the package folder from STATION_SIDEBAR_PATH in .env
+       (vite.config.ts); tsc cannot read .env. */
+    "paths": {
+      "@bmkg/station-sidebar": ["../packages/station-sidebar/src/index.d.ts"],
+      /* lets that file find this app's React types */
+      "react": ["./node_modules/@types/react"]
+    },
+
     /* Linting */
     "strict": true,
     "noUnusedLocals": true,
