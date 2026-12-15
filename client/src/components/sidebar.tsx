@@ -16,6 +16,7 @@ import {
 } from '@heroicons/react/outline';
 import { useAuthStore } from '../store/useAuthStore'; // Import your Zustand store
 import axiosServer from '../utilities/AxiosServer';
+import { WAVEFORM_VIEWER_URL, toWaveformMode } from '../config/microFrontends';
 
 const logoBMKG = 'https://placehold.co/48x48/FFFFFF/1F2937?text=B';
 
@@ -28,9 +29,13 @@ interface NavItem {
 
 // Base URL of the BMKG equipment inventory system (Project B), configured via env.
 const INVENTARIS_ALAT_URL = import.meta.env.VITE_INVENTARIS_ALAT_URL || "";
-const WAVEFORM_VIEWER_URL = (
-  import.meta.env.VITE_WAVEFORM_VIEWER_URL || ""
-).replace(/\/+$/, "");
+
+// The waveform viewer is a micro frontend shown inside this app at
+// /waveform-viewer (see pages/WaveformViewer.tsx).
+const waveformItems = [
+  { label: 'FDSN', mode: 'fdsn' },
+  { label: 'Local File', mode: 'local' },
+] as const;
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', to: '/', Icon: CubeIcon },
@@ -50,7 +55,11 @@ const Sidebar: React.FC = () => {
 
   const sidebarRef = useRef<HTMLElement>(null);
 
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const waveformMode =
+    pathname === '/waveform-viewer'
+      ? toWaveformMode(new URLSearchParams(search).get('mode'))
+      : null;
   const navigate = useNavigate();
   const logout = useAuthStore((state) => state.logout); // Grab the logout function
 
@@ -275,19 +284,20 @@ const Sidebar: React.FC = () => {
                 id="waveform-viewer-submenu"
                 className="ml-9 mt-1 space-y-1 border-l border-gray-600 pl-3"
               >
-                <a
-                  href={`${WAVEFORM_VIEWER_URL}/?mode=fdsn`}
-                  className="block rounded-lg px-3 py-2 text-sm text-gray-300 transition-colors duration-200 hover:bg-gray-700 hover:text-white"
-                >
-                  FDSN
-                </a>
-
-                <a
-                  href={`${WAVEFORM_VIEWER_URL}/?mode=local`}
-                  className="block rounded-lg px-3 py-2 text-sm text-gray-300 transition-colors duration-200 hover:bg-gray-700 hover:text-white"
-                >
-                  Local File
-                </a>
+                {waveformItems.map((item) => (
+                  <Link
+                    key={item.mode}
+                    to={`/waveform-viewer?mode=${item.mode}`}
+                    aria-current={waveformMode === item.mode ? 'page' : undefined}
+                    className={`block rounded-lg px-3 py-2 text-sm transition-colors duration-200 ${
+                      waveformMode === item.mode
+                        ? 'bg-gray-700 text-white'
+                        : 'text-gray-300 hover:bg-gray-700 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                ))}
               </div>
             )}
           </div>

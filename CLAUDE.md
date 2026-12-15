@@ -394,6 +394,7 @@ shows as a plain text box. Station Availability defaults to last month through t
 | `/station-history/:stationCode` | StationHistory | history, PAZ, response plots, refresh |
 | `/station-performance` | StationPerformance | station table with links to the detail page |
 | `/performance-detail/:stationCode` | PerformanceDetail | static PNGs in `public/plot/` |
+| `/waveform-viewer?mode=fdsn\|local` | WaveformViewer | micro frontend: the waveform viewer app (`VITE_WAVEFORM_VIEWER_URL`, with its base path) in an iframe; mode kept in step by `postMessage` (`config/microFrontends.ts`, viewer `src/microFrontend.js`) |
 
 Unfinished or disabled features:
 
