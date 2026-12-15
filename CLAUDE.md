@@ -25,6 +25,7 @@ still matters. The Django admin is **out of scope until the owner says otherwise
 | `server/` | Express 5 API (ESM), MySQL through Sequelize 6, Redis, PM2 scheduler | 5000 |
 | `history_app/` | FastAPI service: station metadata files from BMKG (`INV_URL`) via ObsPy | 8000 |
 | `privat_dashboard/adminpanel/` | Django admin over the same MySQL schema (skip for now) | |
+| `packages/station-sidebar/` | Shared sidebar (menu, look, component), installed by `client/` and the waveform viewer | |
 | root `*.py`, `test_station.csv` | One-off import helpers and a CSV import sample | |
 
 ```
@@ -86,8 +87,9 @@ Open http://localhost:5173. Health checks: `http://localhost:8000/healthy` and
   { target: 'http://localhost:5000', changeOrigin: true, agent: new http.Agent({ keepAlive: true }) }
   ```
 
-- Vite uses about 75% of a CPU core while idle because `server.watch.usePolling` (100 ms) also
-  polls `public/plot`. With polling off it is near zero. Polling does not cause the stalls.
+- Vite uses about 75% of a CPU core while idle because file-watch polling (`DEV_WATCH_POLLING`,
+  100 ms, on by default) also polls `public/plot`. With polling off it is near zero. Polling does
+  not cause the stalls.
 - Scripts calling `http://localhost` can wait about 2 s per new connection (IPv6 tried first).
   Prefer `127.0.0.1` in test tooling.
 
@@ -229,7 +231,7 @@ in `.env.example`; keep only placeholders in those.
 | File | Keys |
 |---|---|
 | `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN`, `HISTORY_APP_TIMEOUT_MS` |
-| `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL` |
+| `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL`; dev server and build only (read by `vite.config.ts`, no `VITE_` prefix, never sent to the browser): `DEV_API_PROXY_TARGET`, `DEV_SERVER_PORT`, `DEV_SERVER_HOST`, `DEV_WATCH_POLLING`, `DEV_WATCH_INTERVAL`, `STATION_SIDEBAR_PATH` |
 | `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, optional `INV_TIMEOUT`, `INV_RETRIES`, `INV_RETRY_DELAY`, plus the filler script URLs and the script settings `CRON_REQUEST_TIMEOUT` (300 s), `CRON_STATION_STATUSES` (`aktif`; `all` for every station) |
 | `privat_dashboard/adminpanel/.env` | `DEBUG`, `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS` |
 
@@ -366,6 +368,12 @@ shows as a plain text box. Station Availability defaults to last month through t
 
 - Add routes in `routes/index.tsx`, inside `PersistentSidebarLayout`; the live sidebar is
   `components/sidebar.tsx` (lowercase). Pages wrap themselves in `MainLayout`.
+- The sidebar itself is the shared package `packages/station-sidebar` (`@bmkg/station-sidebar`,
+  see its README), also used by the waveform viewer. Both apps find it through `STATION_SIDEBAR_PATH`
+  in their `.env` (a Vite alias, not an npm dependency); `tsconfig.app.json` `paths` holds a fixed
+  path for the type check only, because tsc cannot read `.env`. Menu items:
+  `packages/station-sidebar/src/menu.js`; look: its `station-sidebar.css`. `components/sidebar.tsx`
+  only supplies routing, the open state and Logout. `vite.config.ts` dedupes React for it.
 - All HTTP goes through `utilities/AxiosServer.tsx` (`withCredentials`; a 401 logs out and
   redirects to `/login`). Use full `/api/...` paths.
 - Base URL is empty in dev (Vite proxies `/api` to `localhost:5000`) and `VITE_SERVER_BASE_URL`
@@ -550,6 +558,8 @@ confirm before schema changes or bulk deletes.
 - `history_app` source is mounted read-only; `LOG_FILE_PATH` must be writable, and the DB URL must
   use host `db`.
 - PM2 `watch: true` covers the server directory, so uploads will likely restart `web-server`.
+- The `client` image is built from `./client` only, so `npm install` cannot reach
+  `../packages/station-sidebar` and fails. Build it from the repo root (and copy `packages/`) first.
 
 Production is served behind a path prefix (see the URL in `history_app/get_history_response.py`);
 CORS origins are listed in `server/app.js`.
