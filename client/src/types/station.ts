@@ -18,6 +18,7 @@ export interface Stasiun {
   status_accelerometer: string; // Remapped from old s.accelerometer
   accelerometer: string | null;  // New dynamic Column 1 from history
   seismometer: string | null;    // New dynamic Column 2 from history
+  accelerometer_status?: "active" | "inactive"; // an in-use history row measures acceleration (M/S**2)
   digitizer_komunikasi: string;
   tipe_shelter: string | null;
   lokasi_shelter: string;

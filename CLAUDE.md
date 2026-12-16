@@ -432,6 +432,11 @@ own purple band and is not OFF.
   It is dimmed after 5 minutes and shown as unknown after 30. The page also reads `stale` and
   `age_seconds` from the answer; a server that does not send them is treated as fresh.
 - The Communication column is parsed from `digitizer_komunikasi` (`utilities/communication.ts`).
+- Accelerometer Status (shown by default, also in the CSV) is `accelerometer_status` from
+  `/api/stasiun/public/sensor`: `active` while an in-use `stasiun_history` row has an acceleration input
+  unit (`M/S**2`, any case or spelling, `isAccelerationUnit` in `stationQuery.service.js`), else
+  `inactive`. It ignores the `stasiun.accelerometer` installed flag. Known metadata gaps: BBLSI's Titan
+  channels say `m/s` (inactive), some `HN1/2/3` channels have no response or unit.
 - `DataTable` goes back to page 1 whenever `data` changes. A table whose data is refreshed while it
   is read must pass `pageResetKey`, as the Dashboard does.
 
