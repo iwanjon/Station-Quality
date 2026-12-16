@@ -84,12 +84,24 @@ export default function StationSidebar({
     const handleKeyDown = (event) => {
       if (event.key === "Escape") onOpenChange(false);
     };
+    // A click inside an iframe (the embedded waveform viewer) never reaches
+    // this document; the page only loses focus to the iframe. Treat that as a
+    // click outside. activeElement is checked after the blur has finished.
+    let blurTimer;
+    const handleWindowBlur = () => {
+      blurTimer = setTimeout(() => {
+        if (document.activeElement?.tagName === "IFRAME") onOpenChange(false);
+      }, 0);
+    };
 
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("blur", handleWindowBlur);
     return () => {
+      clearTimeout(blurTimer);
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("blur", handleWindowBlur);
     };
   }, [open, onOpenChange]);
 
