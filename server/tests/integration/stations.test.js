@@ -88,6 +88,28 @@ describe('stations', () => {
       assert.equal(await listed(), 'Nanometrics Trillium 120 Horizon', 'a saved "Maker model" wins, as saved');
     });
 
+    test('the accelerometer is active while an in-use row measures acceleration', async () => {
+      const { stasiun_id } = await station('ABJI');
+      const status = async () =>
+        (await app.anonymous.get('/api/stasiun/public/sensor')).body.find((s) => s.kode_stasiun === 'ABJI').accelerometer_status;
+      const add = (channel, input_unit, end_date = null) =>
+        app.models.StasiunHistory.create({ stasiun_id, channel, input_unit, start_date: '2020-01-01', end_date });
+
+      await add('SHZ', 'M/S');
+      await add('HNZ', 'M/S**2', '2024-01-01');  // removed accelerometer
+      await add('HNE', null);                     // no response, no unit
+      assert.equal(await status(), 'inactive');
+
+      await add('HNN', 'm/s**2', '2999-01-01');  // planned removal: still in use
+      assert.equal(await status(), 'active');
+    });
+
+    test('the acceleration units metadata uses', async () => {
+      const { isAccelerationUnit } = await import('../../services/stationQuery.service.js');
+      for (const unit of ['M/S**2', 'm/s**2', 'M/S^2', 'm/s/s', 'M/S2', ' m / s ** 2 ']) assert.ok(isAccelerationUnit(unit), unit);
+      for (const unit of ['M/S', 'm/s', 'M', 'COUNTS', 'M/S**3', '', null]) assert.ok(!isAccelerationUnit(unit), String(unit));
+    });
+
     test('the accelerometer never shows an internal id', async () => {
       const { stasiun_id } = await station('AAII');
       await app.models.StasiunHistory.create(

@@ -47,7 +47,7 @@ describe('performance', () => {
   describe('queries per request (no query per row)', () => {
     const cases = [
       ['station list', () => app.anonymous.get('/api/stasiun/public'), 1],
-      ['stations with sensors', () => app.anonymous.get('/api/stasiun/public/sensor'), 3],
+      ['stations with sensors', () => app.anonymous.get('/api/stasiun/public/sensor'), 4],
       ['one station (session + station)', () => app.staff.get('/api/stasiun/bycode?code=AAI'), 2],
       ['all history', () => app.anonymous.get('/api/history/public'), 1],
       ['latency report', () => app.anonymous.get('/api/latency/history/7days'), 1],

@@ -90,19 +90,37 @@ const activeSeismometers = async () => {
   return new Map([...best].map(([stationId, sensor]) => [stationId, sensorLabel(sensor)]));
 };
 
+// Units of ground acceleration as metadata spells them: M/S**2, m/s**2, m/s^2, m/s/s, m/s2.
+export const isAccelerationUnit = (unit) =>
+  typeof unit === 'string' && /^m\/s(\*\*2|\^2|\/s|2)$/.test(unit.replace(/\s+/g, '').toLowerCase());
+
+/** Ids of stations with an in-use history row measuring acceleration: their accelerometer is active. */
+const stationsWithActiveAccelerometer = async () => {
+  const rows = await StasiunHistory.findAll({
+    attributes: ['stasiun_id', 'input_unit'],
+    where: { input_unit: { [Op.ne]: null }, ...IN_USE },
+    group: ['stasiun_id', 'input_unit'],
+    raw: true,
+  });
+  return new Set(rows.filter((row) => isAccelerationUnit(row.input_unit)).map((row) => row.stasiun_id));
+};
+
 /**
- * Stations with the sensors found in their history, using three queries in total.
- * The installed flag is renamed to `status_accelerometer`.
+ * Stations with the sensors found in their history, using four queries in total.
+ * The installed flag is renamed to `status_accelerometer`; `accelerometer_status` is 'active' when
+ * an in-use history row measures acceleration (input unit M/S**2), else 'inactive'.
  */
 export const findStationsWithSensors = async () => {
-  const [stations, accelerometers, seismometers] = await Promise.all([
+  const [stations, accelerometers, seismometers, activeAccelerometers] = await Promise.all([
     findStations({ columns: { accelerometerAlias: 'status_accelerometer' } }),
     latestSensors(['hnz']),
     activeSeismometers(),
+    stationsWithActiveAccelerometer(),
   ]);
   return stations.map((station) => ({
     ...station,
     accelerometer: accelerometers.get(station.stasiun_id) ?? null,
     seismometer: seismometers.get(station.stasiun_id) ?? null,
+    accelerometer_status: activeAccelerometers.has(station.stasiun_id) ? 'active' : 'inactive',
   }));
 };

@@ -49,6 +49,7 @@ import { getAvailabilityCategory, AVAILABILITY_CATEGORY_KEYS } from "../componen
 import { QualityCard } from "../components/dashboard/QualityCard";
 import { QUALITY_CATEGORIES, QUALITY_SORT_RANK, NO_QUALITY_DATA, getQualityKey } from "../components/dashboard/qualityCategory";
 import { AvailabilityBar, ColumnTitle, LiveDot, SoftBadge } from "../components/dashboard/cells";
+import { ACCELEROMETER_STATUS, accelerometerStatusLabel } from "../components/dashboard/accelerometerStatus";
 import { getColumnVisibilityOptions } from "../utilities/columnVisibility";
 import { downloadCsv } from "../utilities/download";
 import { toCsv } from "../utilities/csv";
@@ -136,6 +137,7 @@ const Dashboard = () => {
     prioritas: true,
     communication: true,
     seismometer: false,
+    accelerometer_status: true,
     lokasi: false,
     digitizer_komunikasi: false,
     lintang: false,
@@ -302,6 +304,22 @@ const Dashboard = () => {
     { header: "Priority", accessorKey: "prioritas", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Communication", accessorKey: "communication", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Seismometer (Sensor)", accessorKey: "seismometer", enableSorting: true, cell: (info) => info.getValue() || "-" },
+    {
+      header: "Accelerometer Status",
+      accessorKey: "accelerometer_status",
+      enableSorting: true,
+      cell: ({ row }) => {
+        const status = ACCELEROMETER_STATUS[row.original.accelerometer_status ?? "inactive"];
+        return (
+          <SoftBadge
+            background={status.soft}
+            color={status.softText}
+            label={status.label}
+            title="Active while an in-use channel in the station history measures acceleration (M/S**2)"
+          />
+        );
+      },
+    },
     { header: "Location", accessorKey: "lokasi", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Digitizer", accessorKey: "digitizer_komunikasi", enableSorting: true, cell: (info) => info.getValue() },
     { header: "Latitude", accessorKey: "lintang", enableSorting: true, cell: (info) => info.getValue() },
@@ -684,7 +702,7 @@ const Dashboard = () => {
       "Seismometer Latency (live)", "Seismometer Last Data (UTC)", "Accelerometer Latency (live)", "Accelerometer Last Data (UTC)",
       `Data Availability (${dataDate})`,
       `Data Quality (${dataDate})`,
-      "Priority", "Communication", "Seismometer Sensor", "Location",
+      "Priority", "Communication", "Seismometer Sensor", "Accelerometer Status", "Location",
       "Digitizer", "Latitude", "Longitude"
     ];
 
@@ -705,6 +723,7 @@ const Dashboard = () => {
       station.prioritas || "",
       station.communication || "",
       station.seismometer || "",
+      accelerometerStatusLabel(station.accelerometer_status),
       station.lokasi || "",
       station.digitizer_komunikasi || "",
       station.lintang || "",
