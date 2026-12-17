@@ -5,6 +5,7 @@ import axiosServer from "../utilities/AxiosServer";
 import { ChevronLeft, Eye, Upload, Download, RefreshCw } from "lucide-react";
 import { type ColumnDef } from "@tanstack/react-table";
 import DataTable from "../components/DataTable";
+import { usePermission } from "../hooks/usePermission";
 
 interface StationHistory {
   history_id: number;
@@ -40,6 +41,8 @@ const StationHistory = () => {
   const [instrumentImages, setInstrumentImages] = useState<Record<number, string>>({});
   const [stationId, setStationId] = useState<number | null>(null);
   const [updating, setUpdating] = useState(false);
+  // Update reloads the metadata and rewrites the history: only for roles allowed to
+  const canUpdateHistory = usePermission("station_history:update");
   // A failed update is shown above the table, which stays visible.
   const [updateError, setUpdateError] = useState<string | null>(null);
 
@@ -481,15 +484,17 @@ const StationHistory = () => {
                 </h2>
 
                 <div className="flex items-center gap-3">
-                  <button
-                    onClick={updateStationHistory}
-                    disabled={loading || updating}
-                    className="inline-flex items-center gap-2 px-4 py-2 border border-blue-300 bg-blue-50 text-blue-700 rounded-md shadow-sm text-sm font-medium hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title="Update station history data from external service"
-                  >
-                    <Upload className={`h-4 w-4 ${updating ? 'animate-pulse' : ''}`} />
-                    {updating ? 'Updating...' : 'Update'}
-                  </button>
+                  {canUpdateHistory && (
+                    <button
+                      onClick={updateStationHistory}
+                      disabled={loading || updating}
+                      className="inline-flex items-center gap-2 px-4 py-2 border border-blue-300 bg-blue-50 text-blue-700 rounded-md shadow-sm text-sm font-medium hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                      title="Update station history data from external service"
+                    >
+                      <Upload className={`h-4 w-4 ${updating ? 'animate-pulse' : ''}`} />
+                      {updating ? 'Updating...' : 'Update'}
+                    </button>
+                  )}
 
                   <button
                     onClick={refreshData}

@@ -11,6 +11,7 @@ import { TRUST_PROXY } from './config/env.js';
 import logger from './utils/logger.js';
 
 import authRoutes from './routes/auth.routes.js';
+import accountRoutes from './routes/account.routes.js';
 import registrationRoutes from './routes/registration.routes.js';
 import publicStasiunRoutes from './routes/public.stasiun.routes.js';
 import publicStationHistoryRoutes from './routes/public.stasiunHistory.routes.js';
@@ -100,6 +101,7 @@ app.use('/api/availability/public', publicAvailabilityRoutes);
 // ---- Everything from here on requires a session. ----
 app.use(requireAuth);
 
+app.use('/api/account', accountRoutes);
 // "public" in the path is historical: it is kept so existing callers keep their URL.
 app.use('/api/register/public', requireAdmin, registrationRoutes);
 app.use('/api/qc', qcRoutes);

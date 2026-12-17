@@ -2,7 +2,7 @@
 import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startApp } from '../helpers/app.js';
-import { PASSWORD, USERS } from '../helpers/database.js';
+import { EDITOR_PERMISSIONS, PASSWORD, USERS } from '../helpers/database.js';
 
 describe('accounts', () => {
   let app;
@@ -42,6 +42,43 @@ describe('accounts', () => {
     test('incomplete requests', async () => {
       assert.equal((await app.anonymous.post('/api/user/login', { json: {} })).status, 400);
       assert.equal((await login('', '')).status, 400);
+    });
+  });
+
+  describe('what the signed-in user may do (GET /api/account/me)', () => {
+    const me = async (client) => (await client.get('/api/account/me')).body.data;
+
+    test('staff: no permissions', async () => {
+      const data = await me(app.staff);
+      assert.equal(data.user.username, USERS.staff);
+      assert.equal(data.isAdmin, false);
+      assert.deepEqual(data.permissions, []);
+      assert.equal(data.user.password_hash, undefined);
+    });
+
+    test('a role with permissions gets exactly those', async () => {
+      const data = await me(app.editor);
+      assert.equal(data.isAdmin, false);
+      assert.deepEqual(data.permissions, [...EDITOR_PERMISSIONS].sort());
+    });
+
+    test('administrators are flagged', async () => {
+      const data = await me(app.admin);
+      assert.equal(data.isAdmin, true);
+      assert.equal(data.user.role_name, 'administrator');
+    });
+
+    test('a role change shows on the next request, without logging in again', async () => {
+      const session = await app.login(USERS.admin);
+      assert.equal((await me(session)).isAdmin, true);
+      await app.models.User.update({ role_id: 2 }, { where: { username: USERS.admin } });
+      try {
+        const data = await me(session);
+        assert.equal(data.isAdmin, false);
+        assert.deepEqual(data.permissions, []);
+      } finally {
+        await app.models.User.update({ role_id: 1 }, { where: { username: USERS.admin } });
+      }
     });
   });
 

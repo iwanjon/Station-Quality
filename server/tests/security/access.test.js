@@ -31,6 +31,7 @@ const ACCESS = {
     'GET /api/latency/history/7days', 'GET /api/availability/public',
   ],
   signedIn: [
+    'GET /api/account/me',
     'GET /api/qc/site/detail/:code', 'GET /api/qc/summary/7days/:stationCode',
     'GET /api/qc/data/detail/7days/:stationId', 'GET /api/qc/data/detail/:stationId/:date',
     'GET /api/qc/summary/:date', 'GET /api/qc/summary/:date/:code',

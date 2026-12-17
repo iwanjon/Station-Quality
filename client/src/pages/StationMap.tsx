@@ -23,6 +23,7 @@ import { MapResizeHandler } from "../components/map/MapResizeHandler";
 import { downloadCsv } from "../utilities/download";
 import { toCsv } from "../utilities/csv";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
+import { usePermission } from "../hooks/usePermission";
 
 // Fix Leaflet default markers
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -40,6 +41,7 @@ const StationMap = () => {
   const [importLoading, setImportLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const canImport = usePermission("station:import");
   const [showForeignKeyHelp, setShowForeignKeyHelp] = useState(false);
   const [foreignKeyOptions, setForeignKeyOptions] = useState<{
     provinces: string[];
@@ -611,7 +613,8 @@ const StationMap = () => {
           </div>
         </div>
 
-        {/* Import/Export Controls */}
+        {/* Import controls: the template and valid options only serve the CSV import */}
+        {canImport && (
         <div className="bg-white p-4 rounded-xl shadow mb-4 mt-4">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold text-gray-800">Data Management</h2>
@@ -671,6 +674,7 @@ const StationMap = () => {
 
           <FieldGuidelines />
         </div>
+        )}
       </MainLayout>
     </div>
   );

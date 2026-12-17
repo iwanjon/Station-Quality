@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
-import { Permission, RolePermission } from '../models/index.js';
 import { JWT_SECRET } from '../config/env.js';
+import { grantedPermissions } from '../services/access.service.js';
 import { isAdminRole } from '../config/roles.js';
 import { findSessionUser } from '../services/session.service.js';
 import { sendFailure } from '../utils/response.js';
@@ -38,23 +38,6 @@ export const requireAdmin = (req, res, next) => {
     return sendFailure(res, 403, 'Forbidden: administrator access required.');
   }
   next();
-};
-
-const grantedPermissions = async (roleId, names) => {
-  const links = await RolePermission.findAll({
-    attributes: ['id'],
-    where: { role_id: roleId },
-    include: [{
-      model: Permission,
-      as: 'permission',
-      attributes: ['permission_name'],
-      where: { permission_name: names },
-      required: true,
-    }],
-    raw: true,
-    nest: true,
-  });
-  return links.map((link) => link.permission.permission_name);
 };
 
 /**
