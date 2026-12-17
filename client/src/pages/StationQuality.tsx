@@ -26,12 +26,15 @@ import { DROPDOWN_OPTIONS } from "../config/dropdownOptions";
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
+// Stations listed when the page opens; dismantled ones only through the Status filter
+const DEFAULT_FILTERS: FilterValues = { status: ["aktif", "nonaktif"] };
+
 const StationQuality = () => {
   const [stationData, setStationData] = useState<StationMetadata[]>([]);
   const [qcSummaryData, setQcSummaryData] = useState<QCSummary[]>([]);
   const [siteQualityMap, setSiteQualityMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
-  const [filters, setFilters] = useState<FilterValues>({});
+  const [filters, setFilters] = useState<FilterValues>(DEFAULT_FILTERS);
   const [filterConfig, setFilterConfig] = useState<Record<string, FilterConfig>>({});
   const [globalFilter, setGlobalFilter] = useState<string>("");
 
@@ -92,7 +95,8 @@ const StationQuality = () => {
 
   useEffect(() => {
     const savedFilters = localStorage.getItem('stationQualityFilters');
-    if (savedFilters) setFilters(JSON.parse(savedFilters));
+    // Filters saved by older versions have no status: keep the default for it
+    if (savedFilters) setFilters({ ...DEFAULT_FILTERS, ...JSON.parse(savedFilters) });
     fetchStationMetadata();
   }, []);
 
