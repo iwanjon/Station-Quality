@@ -393,7 +393,7 @@ shows as a plain text box. Station Availability defaults to last month through t
 | Route | Page | Main data |
 |---|---|---|
 | `/` | Dashboard | anonymous endpoints: yesterday's QC and availability, stations, SLMON (polled every 30s, or 10s after a failure) |
-| `/station-quality` | StationQuality | active stations, QC summary, site detail (one request per station) |
+| `/station-quality` | StationQuality | every station (`/api/stasiun/public`, Status filter and column; `aktif` and `nonaktif` ticked by default), QC summary, site detail (one request per station) |
 | `/station-availability[/:stationCode]` | StationAvailability(Detail) | `/api/availability` (a 12-month range takes tens of seconds upstream) |
 | `/station-map` | StationMap | stations with sensors, CSV template and import |
 | `/station-map/:stationCode` | StationMapDetail | station, history, photos, documents; the Station Information popup edits every field except the code |
