@@ -290,6 +290,7 @@ Failed logins are limited (`middlewares/loginRateLimit.js`, in memory; set `TRUS
 | Anonymous | Authenticated |
 |---|---|
 | `/api/user/{login,logout}` | `/api/qc/*` (detail, summary, site detail, PSD/signal images) |
+| | `/api/account/me` (the user, role and permissions, read from the database now) |
 | | `/api/stasiun/*` (read, update, CSV import, photos, documents) |
 | `/api/stasiun/public[/sensor,/active,/recent-updates]` | `/api/station-history/*` |
 | `/api/history/public`, `/api/qc/public/summary/:date`, `/api/image/public/*` | `/api/availability[/:code]` |
@@ -379,8 +380,12 @@ shows as a plain text box. Station Availability defaults to last month through t
 - Base URL is empty in dev (Vite proxies `/api` to `localhost:5000`) and `VITE_SERVER_BASE_URL`
   in production. Photo URLs (`utilities/photos.ts`) use `VITE_SERVER_BASE_URL` in dev too
   (`/uploads` is not proxied).
-- `store/useAuthStore.ts` (persisted as `auth-storage`) holds only the user, never the token.
-  `ProtectedRoute` is a UI guard; real enforcement is on the server.
+- `store/useAuthStore.ts` (persisted as `auth-storage`) holds the user and `access` (role name,
+  `isAdmin`, permissions), never the token. `ProtectedRoute` reloads `access` from
+  `/api/account/me` on every page change, so role changes show without a new login. Show an editing
+  control only when `usePermission('<permission>')` (`hooks/usePermission.ts`) allows it; until the
+  answer arrives, or if it fails, none is shown. The header shows the signed-in user and role.
+  This only hides controls: real enforcement is on the server.
 - `/` (Dashboard) is outside `ProtectedRoute`, so it must call only anonymous endpoints, or
   visitors get bounced to login.
 - State is mostly local `useState` plus `localStorage`/`sessionStorage` for filters.

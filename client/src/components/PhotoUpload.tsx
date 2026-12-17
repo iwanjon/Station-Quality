@@ -10,6 +10,10 @@ interface PhotoUploadProps {
   isModal?: boolean;
   isOpen?: boolean;
   onClose?: () => void;
+  /** Show the upload area (permission station_photo:upload). */
+  canUpload?: boolean;
+  /** Show photo selection and Delete (permission station_photo:delete). */
+  canDelete?: boolean;
 }
 
 const PhotoUpload: React.FC<PhotoUploadProps> = ({
@@ -18,7 +22,9 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
   onPhotoUpdate,
   isModal = false,
   isOpen = false,
-  onClose
+  onClose,
+  canUpload = true,
+  canDelete = true,
 }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -316,8 +322,8 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
 
   const content = (
     <div className="space-y-4">
-      {/* Current Photos Display */}
-      {photos.length > 0 && (
+      {/* Current Photos Display (for selecting photos to delete) */}
+      {canDelete && photos.length > 0 && (
         <div className="relative">
           <div className="bg-gray-100 rounded-lg p-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-3 gap-3">
@@ -435,6 +441,7 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
       )}
 
       {/* Upload Area */}
+      {canUpload && (
       <div className="bg-gray-50 rounded-lg p-6">
         <h4 className="text-sm font-medium text-gray-700 mb-4">
           {photos.length > 0 ? 'Add More Photos' : 'Upload Site Photos'}
@@ -538,6 +545,7 @@ const PhotoUpload: React.FC<PhotoUploadProps> = ({
           </ul>
         </div>
       </div>
+      )}
     </div>
   );
 

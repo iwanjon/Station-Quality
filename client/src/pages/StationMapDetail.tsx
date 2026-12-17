@@ -29,6 +29,7 @@ import DocumentUploadModal from "../components/DocumentUploadModal";
 import { triangleIcon } from "../utilities/mapIcons";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
 import { getPhotoArray, getPhotoUrl } from "../utilities/photos";
+import { usePermission } from "../hooks/usePermission";
 
 // Define StationData interface
 interface StationData {
@@ -167,6 +168,14 @@ const StationMapDetail = () => {
   const [deleteConfirmationDocument, setDeleteConfirmationDocument] =
     useState<DocumentItem | null>(null);
   const [deletingDocumentId, setDeletingDocumentId] = useState<number | null>(null);
+
+  // Editing controls are shown only to roles the server would let through
+  const canEditStation = usePermission("station:update");
+  const canUploadPhoto = usePermission("station_photo:upload");
+  const canDeletePhoto = usePermission("station_photo:delete");
+  const canUploadDocument = usePermission("station_document:upload");
+  const canEditDocument = usePermission("station_document:update");
+  const canDeleteDocument = usePermission("station_document:delete");
 
   const fetchStationDetail = useCallback(async () => {
     if (!stationCode) return;
@@ -703,14 +712,16 @@ const StationMapDetail = () => {
                 Station Information
               </h2>
 
-              <button
-                type="button"
-                onClick={() => handleEditClick('site')}
-                className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors"
-              >
-                <Edit size={16} />
-                Edit
-              </button>
+              {canEditStation && (
+                <button
+                  type="button"
+                  onClick={() => handleEditClick('site')}
+                  className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-lg transition-colors"
+                >
+                  <Edit size={16} />
+                  Edit
+                </button>
+              )}
             </div>
 
             {/* Station Information and Location Map Layout */}
@@ -978,13 +989,15 @@ const StationMapDetail = () => {
           <div className="bg-white p-6 rounded-2xl shadow-md mb-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold text-gray-800">Site Photo</h2>
-              <button
-                onClick={() => setPhotoModalOpen(true)}
-                className="flex items-center gap-2 text-sm text-blue-600 hover:text-blue-800"
-              >
-                <Camera size={16} />
-                Manage Photos
-              </button>
+              {(canUploadPhoto || canDeletePhoto) && (
+                <button
+                  onClick={() => setPhotoModalOpen(true)}
+                  className="flex items-center gap-2 text-sm text-blue-600 hover:text-blue-800"
+                >
+                  <Camera size={16} />
+                  Manage Photos
+                </button>
+              )}
             </div>
 
             {station.photo_shelter ? (
@@ -1125,17 +1138,19 @@ const StationMapDetail = () => {
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold text-gray-800">Documents</h2>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setDocumentsError(null);
-                  setDocumentUploadModalOpen(true);
-                }}
-                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
-              >
-                <Upload size={16} />
-                + Upload Dokumen
-              </button>
+              {canUploadDocument && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDocumentsError(null);
+                    setDocumentUploadModalOpen(true);
+                  }}
+                  className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
+                >
+                  <Upload size={16} />
+                  + Upload Dokumen
+                </button>
+              )}
             </div>
 
             {documentsError && (
@@ -1258,16 +1273,18 @@ const StationMapDetail = () => {
                                 {document.description || "-"}
                               </span>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleStartDescriptionEdit(document)
-                                }
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 opacity-0 transition-opacity hover:bg-gray-100 hover:text-blue-600 group-hover:opacity-100"
-                                aria-label={`Edit description of ${document.fileName}`}
-                              >
-                                <Pencil size={14} />
-                              </button>
+                              {canEditDocument && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleStartDescriptionEdit(document)
+                                  }
+                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 opacity-0 transition-opacity hover:bg-gray-100 hover:text-blue-600 group-hover:opacity-100"
+                                  aria-label={`Edit description of ${document.fileName}`}
+                                >
+                                  <Pencil size={14} />
+                                </button>
+                              )}
                             </div>
                           )}
                         </td>
@@ -1310,16 +1327,18 @@ const StationMapDetail = () => {
                                   Download
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleDeleteDocument(document)
-                                  }
-                                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
-                                >
-                                  <Trash2 size={15} />
-                                  Hapus
-                                </button>
+                                {canDeleteDocument && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDeleteDocument(document)
+                                    }
+                                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50"
+                                  >
+                                    <Trash2 size={15} />
+                                    Hapus
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1413,6 +1432,8 @@ const StationMapDetail = () => {
         <PhotoUpload
           stationCode={station.kode_stasiun}
           currentPhoto={station.photo_shelter}
+          canUpload={canUploadPhoto}
+          canDelete={canDeletePhoto}
           onPhotoUpdate={(photoPaths) => {
             setStation(prev => prev ? { ...prev, photo_shelter: photoPaths } : null);
           }}

@@ -8,10 +8,21 @@ export interface User {
   role_id: number;
 }
 
+/** What the signed-in user may do, as GET /api/account/me answers it. */
+export interface Access {
+  /** The role's name now, e.g. "administrator" or "staff" */
+  roleName: string;
+  isAdmin: boolean;
+  permissions: string[];
+}
+
 interface AuthState {
   isAuthenticated: boolean;
   user: User | null;
-  login: (user: User) => void; // Removed token parameter
+  /** Null until the server has answered: no editing controls are shown meanwhile. */
+  access: Access | null;
+  login: (user: User) => void; // The token travels only in the httpOnly cookie
+  setAccess: (access: Access | null) => void;
   logout: () => void;
 }
 
@@ -20,11 +31,13 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       isAuthenticated: false,
       user: null,
+      access: null,
 
-      // Removed token from the set function
-      login: (user) => set({ isAuthenticated: true, user }),
+      login: (user) => set({ isAuthenticated: true, user, access: null }),
 
-      logout: () => set({ isAuthenticated: false, user: null }),
+      setAccess: (access) => set({ access }),
+
+      logout: () => set({ isAuthenticated: false, user: null, access: null }),
     }),
     {
       name: 'auth-storage',
