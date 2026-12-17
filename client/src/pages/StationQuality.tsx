@@ -22,6 +22,7 @@ import { MapLegend } from "../components/station-quality/MapLegend";
 import { QualityDonutChart } from "../components/station-quality/QualityDonutChart";
 import { downloadCsv } from "../utilities/download";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
+import { DROPDOWN_OPTIONS } from "../config/dropdownOptions";
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
@@ -44,7 +45,8 @@ const StationQuality = () => {
   const fetchStationMetadata = async () => {
     try {
       setLoading(true);
-      const response = await axiosServer.get("/api/stasiun/public/active");
+      // Every station, whatever its status; the Status filter narrows the list.
+      const response = await axiosServer.get("/api/stasiun/public");
       setStationData(response.data);
     } catch (error) {
       console.error("Error fetching station data:", error);
@@ -150,7 +152,18 @@ const StationQuality = () => {
         return ordered;
       };
 
+      // Station status in the order of the station form: aktif, nonaktif, dismantled
+      const getStatusOptions = (): string[] => {
+        const known = DROPDOWN_OPTIONS.status.map(option => option.value as string);
+        const present = getUniqueOptions("status");
+        return [
+          ...known.filter(value => present.includes(value)),
+          ...present.filter(value => !known.includes(value)),
+        ];
+      };
+
       const dynamicFilterConfig: Record<string, FilterConfig> = {
+        status: { label: "Status", type: "multi", options: getStatusOptions() },
         prioritas: { label: "Prioritas", type: "multi", options: getUniqueOptions("prioritas") },
         upt_penanggung_jawab: { label: "UPT", type: "multi", options: getUniqueOptions("upt_penanggung_jawab") },
         jaringan: { label: "Jaringan", type: "multi", options: getUniqueOptions("jaringan") },
@@ -236,6 +249,7 @@ const StationQuality = () => {
     { accessorKey: "jaringan", header: "Jaringan", size: 130 },
     { accessorKey: "prioritas", header: "Prioritas", size: 90 },
     { accessorKey: "upt_penanggung_jawab", header: "UPT", size: 160 },
+    { accessorKey: "status", header: "Status", size: 100 },
     {
       accessorKey: "result",
       id: "result",
