@@ -264,14 +264,15 @@ const StationMap = () => {
       header: "Station Code",
       accessorKey: "kode_stasiun",
       enableSorting: true,
+      // Opens the detail page, like the Detail button of the map card
       cell: (info) => (
-        <button
-          type="button"
-          onClick={() => setSelectedStation(info.row.original)}
+        <Link
+          to={`/station-map/${info.row.original.kode_stasiun}`}
+          state={{ station: info.row.original }}
           className="text-blue-600 hover:underline font-medium"
         >
           {info.getValue<string>()}
-        </button>
+        </Link>
       ),
     },
     {
@@ -291,13 +292,13 @@ const StationMap = () => {
       accessorKey: "lokasi",
       enableSorting: true,
       cell: (info) => (
-        <button
-          type="button"
-          onClick={() => setSelectedStation(info.row.original)}
+        <Link
+          to={`/station-map/${info.row.original.kode_stasiun}`}
+          state={{ station: info.row.original }}
           className="text-blue-600 hover:underline font-medium text-left"
         >
           {info.getValue<string>()}
-        </button>
+        </Link>
       ),
     },
     {
