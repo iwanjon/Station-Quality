@@ -29,6 +29,7 @@ Object.assign(process.env, {
   DB_LOG: process.env.DB_LOG ?? 'false', // printed only together with TEST_VERBOSE
   JWT_SECRET: 'test-only-secret-that-is-long-enough-0123456789',
   REDIS_URL: 'redis://127.0.0.1:1', // nothing listens here: the app must work without Redis
+  UPSTREAM_BACKUP: 'false', // tests/integration/backup.test.js switches it on itself
   API_KEY: 'test-api-key',
   SIGNAL_UPSTREAM_TOKEN: 'test-signal-token',
   HISTORY_APP_STATION_HISTORY_PATH: 'stasiun_history',

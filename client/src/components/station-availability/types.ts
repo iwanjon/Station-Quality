@@ -1,3 +1,5 @@
+import type { DataSource } from "../../utilities/dataSource";
+
 export interface StationData {
   timestamp: string;
   availability: number | null;
@@ -9,6 +11,8 @@ export interface APIResponse {
   message: string;
   cached: boolean;
   cache_key: string;
+  /** Fresh, cache or backup; missing from older servers. */
+  data_source?: DataSource;
   meta: {
     stationCount: number;
     dateRange: {
@@ -56,6 +60,7 @@ export interface ChartDataPoint {
 
 export interface ApiInfo {
   cached: boolean;
+  source: DataSource;
   totalStations: number;
   dateRange: string;
 }

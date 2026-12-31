@@ -16,6 +16,8 @@ import { getDailyValuesForMonth, processStationData, getStationRowAverage } from
 import { downloadCsv } from "../utilities/download";
 import { useClickOutside } from "../hooks/useClickOutside";
 import MonthPicker from "../components/MonthPicker";
+import { DataSourceBadge } from "../components/DataSourceBadge";
+import { isBackup } from "../utilities/dataSource";
 
 interface AvailabilityCacheEntry {
   apiResponse: APIResponse;
@@ -292,6 +294,7 @@ const StationAvailability = () => {
           const totalCount = apiResponse.meta?.stationCount || Object.keys(apiResponse.data).length;
           const newApiInfo = {
             cached: apiResponse.cached || false,
+            source: apiResponse.data_source ?? { source: apiResponse.cached ? "cache" : "live" },
             totalStations: totalCount,
             dateRange: `${apiResponse.meta?.dateRange?.start_date || start_date} to ${apiResponse.meta?.dateRange?.end_date || end_date}`
           };
@@ -628,9 +631,9 @@ const StationAvailability = () => {
 
                 {apiInfo && (
                   <div className="space-y-1.5 text-xs pt-1">
-                    <div className={`px-2 py-1 rounded text-center font-medium ${apiInfo.cached ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700"}`}>
-                      {apiInfo.cached ? "📋 Cache" : "🌐 Fresh"}
-                    </div>
+                    {isBackup(apiInfo.source)
+                      ? <DataSourceBadge source={apiInfo.source} detail className="text-[11px]" />
+                      : <DataSourceBadge source={apiInfo.source} className="w-full px-2 py-1" />}
                     <div className="text-gray-600 text-center font-medium">
                       📊 {filteredData.length !== data.length ? `${filteredData.length} / ${data.length}` : apiInfo.totalStations} Stasiun
                     </div>

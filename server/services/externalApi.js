@@ -64,21 +64,26 @@ export const fetchLatencyDetail = (stationCode, channel) =>
  * Unlike the other fetchers, a failed cache write is an error here.
  */
 export async function fetchQCSummary(date, customTtl) {
+  return (await readQCSummary(date, customTtl)).data;
+}
+
+/** `fetchQCSummary` that answers `{ data, cached }`, where `cached` is true on a cache hit. */
+export async function readQCSummary(date, customTtl) {
   const cacheKey = `qc:summary:${date}`;
   const client = getRedisClient();
 
   const hit = await readCache(client, cacheKey);
   if (hit) {
-    if (!customTtl) return hit.value;
+    if (!customTtl) return { data: hit.value, cached: true };
     try {
-      if ((await client.ttl(cacheKey)) > customTtl) return hit.value;
+      if ((await client.ttl(cacheKey)) > customTtl) return { data: hit.value, cached: true };
       console.log(`♻️ Refreshing ${cacheKey} (${dayjs().format('YYYY-MM-DD')})`);
     } catch (err) {
       console.warn(`⚠️ Redis error: ${err.message}`);
     }
   }
 
-  return fetchBody(`QC summary ${date}`, async () => {
+  const data = await fetchBody(`QC summary ${date}`, async () => {
     const response = await apiGetJson(`/qc/data/summary/${toPath(date)}`);
     if (client) {
       const ttl = customTtl ? parseInt(customTtl) : DEFAULT_CACHE_TTL;
@@ -86,6 +91,7 @@ export async function fetchQCSummary(date, customTtl) {
     }
     return response;
   });
+  return { data, cached: false };
 }
 
 // --- SLMON last status ---

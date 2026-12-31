@@ -23,6 +23,8 @@ import { QualityDonutChart } from "../components/station-quality/QualityDonutCha
 import { downloadCsv } from "../utilities/download";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
 import { DROPDOWN_OPTIONS } from "../config/dropdownOptions";
+import { DataSourceBadge } from "../components/DataSourceBadge";
+import { readDataSource, isBackup, type DataSource } from "../utilities/dataSource";
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
@@ -32,6 +34,8 @@ const DEFAULT_FILTERS: FilterValues = { status: ["aktif", "nonaktif"] };
 const StationQuality = () => {
   const [stationData, setStationData] = useState<StationMetadata[]>([]);
   const [qcSummaryData, setQcSummaryData] = useState<QCSummary[]>([]);
+  // Fresh, cache or backup (the upstream API is off or has no data for the date yet).
+  const [summarySource, setSummarySource] = useState<DataSource | null>(null);
   const [siteQualityMap, setSiteQualityMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [filters, setFilters] = useState<FilterValues>(DEFAULT_FILTERS);
@@ -64,9 +68,11 @@ const StationQuality = () => {
       setSummaryLoading(true);
       const response = await axiosServer.get(`/api/qc/summary/${dateStr}`);
       setQcSummaryData(response.data || []);
+      setSummarySource(readDataSource(response.headers));
     } catch (error) {
       console.error("Error fetching QC summary data:", error);
       setQcSummaryData([]);
+      setSummarySource(null);
     } finally {
       setSummaryLoading(false);
     }
@@ -313,7 +319,10 @@ const StationQuality = () => {
         </h1>
 
         <CardContainer className="mb-4 p-3">
-          <div className="mb-3 flex justify-end">
+          <div className="mb-3 flex items-start justify-end gap-3">
+            {!summaryLoading && isBackup(summarySource) && (
+              <DataSourceBadge source={summarySource} detail className="mr-auto" />
+            )}
             <button
               type="button"
               onClick={() => setChartVisible((prev) => !prev)}
@@ -339,7 +348,14 @@ const StationQuality = () => {
                       onChange={(e) => setSelectedDate(e.target.value)}
                       className="px-2 py-0.5 bg-blue-100 text-blue-800 text-xs font-semibold rounded border-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     />
+                    {!summaryLoading && <DataSourceBadge source={summarySource} />}
                   </div>
+                  {!summaryLoading && isBackup(summarySource) && summarySource.dataDate &&
+                    summarySource.dataDate !== selectedDate && (
+                      <p className="-mt-1 mb-1 text-[11px] font-semibold text-amber-700">
+                        Data: {dayjs(summarySource.dataDate).format("DD MMM YYYY")}
+                      </p>
+                    )}
                 </div>
 
                 <div className="w-full h-[320px] max-w-xs flex items-center justify-center">

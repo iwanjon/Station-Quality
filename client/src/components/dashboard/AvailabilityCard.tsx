@@ -3,6 +3,8 @@ import dayjs from "dayjs";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { Link } from "react-router-dom";
 import { InfoCard } from "./InfoCard";
+import { DataSourceBadge } from "../DataSourceBadge";
+import type { DataSource } from "../../utilities/dataSource";
 import { AVAILABILITY_CONFIG, NO_DATA_RANGE } from "../../utilities/availability";
 
 // Same bands and colours as the availability pages. `key` is what the pie data is named by.
@@ -22,12 +24,15 @@ const AVAILABILITY_COLOR_MAP: Record<string, string> = Object.fromEntries(
 export const AvailabilityCard = memo(({
   availabilityPieData,
   selectedDate,
+  dataSource,
   isHistoricalLoading,
   selected,
   onSelect,
 }: {
   availabilityPieData: { name: string; value: number }[];
   selectedDate: Date;
+  /** Fresh, cache or backup; a backup can describe an earlier day than `selectedDate`. */
+  dataSource?: DataSource | null;
   isHistoricalLoading: boolean;
   /** Category the table is filtered by, if any. */
   selected?: string | null;
@@ -115,10 +120,11 @@ export const AvailabilityCard = memo(({
 
         {/* Date and Details */}
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-gray-100 pt-2">
-          <span className="text-[11px] text-gray-500">
+          <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500">
             {isHistoricalLoading
               ? "Loading availability..."
-              : `Data for ${dayjs(selectedDate).format("DD MMM YYYY")}`}
+              : `Data for ${dayjs(dataSource?.dataDate ?? selectedDate).format("DD MMM YYYY")}`}
+            {!isHistoricalLoading && <DataSourceBadge source={dataSource} className="text-[10px]" />}
           </span>
 
           <Link

@@ -1,7 +1,8 @@
 // Daily quality control data from the upstream API.
 import dayjs from 'dayjs';
-import { cached } from '../utils/cacheHelper.js';
-import { fetchQCDetail, fetchQCSummary, fetchQCSiteDetail } from '../services/externalApi.js';
+import { cached, cachedEntry } from '../utils/cacheHelper.js';
+import { fetchQCDetail, fetchQCSummary, readQCSummary, fetchQCSiteDetail } from '../services/externalApi.js';
+import { withBackup, setSourceHeaders } from '../services/upstreamBackup.js';
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -14,9 +15,24 @@ const apiDate = (days) => daysAgo(days).format('YYYY-MM-DD');
 const cachedDetail = (stationId, date) =>
   cached(`qc:${stationId}:${date}`, HOUR, () => fetchQCDetail(stationId, date));
 
-const respondWithSummary = async (res, load) => {
+const nonEmpty = (data) => Array.isArray(data) && data.length > 0;
+
+/** The QC summary of `date`, or a backup (services/upstreamBackup.js). */
+const summaryWithBackup = (date, ttl) => withBackup({
+  kind: 'qc-summary',
+  id: date,
+  date,
+  load: () => readQCSummary(date, ttl),
+  loadDate: (day) => readQCSummary(day),
+  hasData: nonEmpty,
+});
+
+/** Sends the summary array; where it came from is in the `X-Data-*` headers. */
+const respondWithSummary = async (res, date, ttl) => {
   try {
-    res.json(await load());
+    const { data, info } = await summaryWithBackup(date, ttl);
+    setSourceHeaders(res, info);
+    res.json(data);
   } catch (err) {
     console.error('Error in /summary:', err);
     res.status(500).json({ error: 'Failed to fetch QC summary' });
@@ -28,7 +44,13 @@ export const getSiteDetail = async (req, res) => {
   const { code } = req.params;
   const empty = [{ code, site_quality: '-' }];
   try {
-    const data = await cached(`qc-sitedetail:${code}`, DAY, () => fetchQCSiteDetail(code));
+    const { data, info } = await withBackup({
+      kind: 'qc-site',
+      id: code,
+      load: () => cachedEntry(`qc-sitedetail:${code}`, DAY, () => fetchQCSiteDetail(code)),
+      hasData: nonEmpty,
+    });
+    setSourceHeaders(res, info);
     res.json(Array.isArray(data) && data.length > 0 ? data : empty);
   } catch (err) {
     console.error(`Error in /site/detail/${code}:`, err);
@@ -98,7 +120,7 @@ export const getDetail = async (req, res) => {
 /** Signed-in variant: an unusable `ttl` is silently ignored. */
 export const getSummary = (req, res) => {
   const ttl = req.query.ttl ? parseInt(req.query.ttl) : null;
-  return respondWithSummary(res, () => fetchQCSummary(req.params.date, ttl));
+  return respondWithSummary(res, req.params.date, ttl);
 };
 
 /** Anonymous variant: `ttl` must be a positive integer. */
@@ -107,11 +129,11 @@ export const getPublicSummary = (req, res) => {
   if (ttl !== null && (!Number.isInteger(ttl) || ttl <= 0)) {
     return res.status(400).json({ error: 'ttl must be a positive integer' });
   }
-  return respondWithSummary(res, () => fetchQCSummary(req.params.date, ttl));
+  return respondWithSummary(res, req.params.date, ttl);
 };
 
 /** Returns the whole summary of the date; the station code in the path is not used. */
 export const getSummaryForStation = (req, res) => {
   const { date } = req.params;
-  return respondWithSummary(res, () => cached(`qc-summary:${date}`, HOUR, () => fetchQCSummary(date)));
+  return respondWithSummary(res, date, null);
 };

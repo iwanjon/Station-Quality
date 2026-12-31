@@ -29,6 +29,7 @@ import availabilityRoutes from './routes/availability.routes.js';
 import signalRoutes from './routes/signal.routes.js';
 import latencyRoutes from './routes/latency.routes.js';
 import rabcRoutes from './routes/rabc.routes.js';
+import { SOURCE_HEADERS } from './services/upstreamBackup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -79,6 +80,7 @@ app.use(
     origin: ALLOWED_ORIGINS,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: SOURCE_HEADERS, // where QC and availability data came from (live, cache, backup)
     credentials: true, // the session cookie must be allowed through
   })
 );

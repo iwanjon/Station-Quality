@@ -43,6 +43,30 @@ export const API_KEY = process.env.API_KEY;
 
 export const SLMON_URL = process.env.SLMON_URL;
 
+/**
+ * Backup copies of upstream answers (services/upstreamBackup.js): QC summary, availability and
+ * site detail. Every good answer is kept (in Redis when it runs, plus a few in memory). A backup
+ * is served:
+ *  - during `window` (local time in `timeZone`, for example `23:00-08:00`), when the upstream API
+ *    is known to be switched off, without asking it;
+ *  - when the upstream API fails, or has no data for the date asked (for example yesterday is not
+ *    processed yet). For a recent date, earlier days (up to `lookbackDays`) are tried upstream first.
+ * Answers say which copy they are (headers `X-Data-*`, and `data_source` in availability bodies).
+ */
+export const UPSTREAM_BACKUP = {
+  enabled: env.UPSTREAM_BACKUP === 'true',
+  window: (env.UPSTREAM_BACKUP_WINDOW || '').trim(),
+  timeZone: env.UPSTREAM_BACKUP_TZ || 'Asia/Jakarta',
+  keepDays: Number(env.UPSTREAM_BACKUP_KEEP_DAYS) || 14,
+  lookbackDays: env.UPSTREAM_BACKUP_LOOKBACK_DAYS === undefined || env.UPSTREAM_BACKUP_LOOKBACK_DAYS === ''
+    ? 7
+    : Math.max(0, Number(env.UPSTREAM_BACKUP_LOOKBACK_DAYS) || 0),
+  // Folder of the backup files, relative to server/. Redis is the fast copy; the files survive restarts.
+  dir: env.UPSTREAM_BACKUP_DIR || 'storage/upstream-backup',
+  // After the upstream API fails (no answer, or 5xx), backups are served without asking it for this long.
+  retrySeconds: Number(env.UPSTREAM_BACKUP_RETRY_SECONDS) || 120,
+};
+
 // How long a history refresh may take in history_app: one metadata download and a plot per channel.
 export const HISTORY_APP_TIMEOUT_MS = Number(process.env.HISTORY_APP_TIMEOUT_MS) || 120000;
 

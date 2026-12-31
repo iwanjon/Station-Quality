@@ -26,14 +26,19 @@ export async function writeCache(client, key, ttlSeconds, value) {
   }
 }
 
-/** Returns the cached value for `key`, or calls `fetcher` and caches its result. */
-export async function cached(key, ttlSeconds, fetcher) {
+/** Like `cached`, but answers `{ data, cached }`, where `cached` is true on a cache hit. */
+export async function cachedEntry(key, ttlSeconds, fetcher) {
   const client = getRedisClient();
 
   const hit = await readCache(client, key);
-  if (hit) return hit.value;
+  if (hit) return { data: hit.value, cached: true };
 
   const data = await fetcher();
   await writeCache(client, key, ttlSeconds, data);
-  return data;
+  return { data, cached: false };
+}
+
+/** Returns the cached value for `key`, or calls `fetcher` and caches its result. */
+export async function cached(key, ttlSeconds, fetcher) {
+  return (await cachedEntry(key, ttlSeconds, fetcher)).data;
 }
