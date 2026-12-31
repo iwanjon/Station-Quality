@@ -109,6 +109,7 @@ npm run migrate:status
 npm run seed             # needs DB_SEED=true; never changes existing rows
 npm run db:check         # models against the real tables
 node scripts/scheduler.js
+npm run backup:warmup    # fetch and keep the night's backup copies now (see "Backup warm-up")
 npm run admin:create -- <username>           # promote an existing user to administrator
 npm run admin:create -- <username> <email>   # create one; set ADMIN_PASSWORD (12+ characters)
 npm run role:permissions                     # roles and what they may do
@@ -230,7 +231,7 @@ in `.env.example`; keep only placeholders in those.
 
 | File | Keys |
 |---|---|
-| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN`, `HISTORY_APP_TIMEOUT_MS`, `UPSTREAM_BACKUP` (`true`/`false`), `UPSTREAM_BACKUP_WINDOW` (`23:00-08:00`), `UPSTREAM_BACKUP_TZ`, `UPSTREAM_BACKUP_KEEP_DAYS`, `UPSTREAM_BACKUP_LOOKBACK_DAYS`, `UPSTREAM_BACKUP_RETRY_SECONDS`, `UPSTREAM_BACKUP_DIR` |
+| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN`, `HISTORY_APP_TIMEOUT_MS`, `UPSTREAM_BACKUP` (`true`/`false`), `UPSTREAM_BACKUP_WINDOW` (`23:00-08:00`), `UPSTREAM_BACKUP_TZ`, `UPSTREAM_BACKUP_KEEP_DAYS`, `UPSTREAM_BACKUP_LOOKBACK_DAYS`, `UPSTREAM_BACKUP_RETRY_SECONDS`, `UPSTREAM_BACKUP_DIR`, `UPSTREAM_BACKUP_WARMUP_AT` (`22:30`), `UPSTREAM_BACKUP_WARMUP_CONCURRENCY` |
 | `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL`; dev server and build only (read by `vite.config.ts`, no `VITE_` prefix, never sent to the browser): `DEV_API_PROXY_TARGET`, `DEV_SERVER_PORT`, `DEV_SERVER_HOST`, `DEV_WATCH_POLLING`, `DEV_WATCH_INTERVAL`, `STATION_SIDEBAR_PATH` |
 | `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, optional `INV_TIMEOUT`, `INV_RETRIES`, `INV_RETRY_DELAY`, plus the filler script URLs and the script settings `CRON_REQUEST_TIMEOUT` (300 s), `CRON_STATION_STATUSES` (`aktif`; `all` for every station) |
 | `privat_dashboard/adminpanel/.env` | `DEBUG`, `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS` |
@@ -328,7 +329,19 @@ day kept; month ranges only to a copy of the same range. Answers say which copy 
 `X-Data-Source` (`live`/`cache`/`backup`), `X-Data-Reason`, `X-Data-Date`, `X-Data-Requested-Date`,
 `X-Data-Saved-At`, `X-Data-Window` (exposed through CORS), and availability bodies also in
 `data_source`. Tests pin `UPSTREAM_BACKUP=false`; `tests/integration/backup.test.js` covers it.
-QC detail, PSD/signal images and the 7-day endpoints have no backup.
+QC detail (`qc-detail/<station>:<date>`) and the two upstream 7-day endpoints (built day by day from
+`qc-summary` and `qc-detail` copies) use `exact: true`: only a copy of that same station and day
+stands in, never another day. PSD/signal images and metadata latency have no backup;
+`/api/latency/history/7days` reads MySQL. Without any copy, a failing upstream answers as before
+(500): the first request of an outage can wait for the upstream's own 60 s gateway timeout.
+
+**Backup warm-up** (`services/backupWarmup.js`): the scheduler runs it daily at
+`UPSTREAM_BACKUP_WARMUP_AT` (default `22:30`, comma separated, `off`), `npm run backup:warmup` once.
+It fetches upstream directly (not the cache) and saves yesterday's and today's QC summary and
+one-day availability, the Station Availability default range for today and tomorrow, and every
+station's site detail (`UPSTREAM_BACKUP_WARMUP_CONCURRENCY`, 4 at a time; about 570 requests). It
+stops after the first QC summary fails (not 404), and site detail after 10 failures in a row. The
+kinds and ids must stay those of the controllers. Needs the scheduler running (PM2 `scheduler`).
 
 The SLMON last status does not use Redis: `services/externalApi.js` keeps the last good copy in the
 process. It is reused for 30s, and simultaneous visitors share one upstream request. When SLMON
@@ -394,6 +407,8 @@ shows as a plain text box. Station Availability defaults to last month through t
 - Where QC and availability data came from: `readDataSource(response.headers)`
   (`utilities/dataSource.ts`) and `DataSourceBadge` (Fresh / Cache / Backup; with `detail` a backup
   explains itself in an amber note). Used on Dashboard, Station Quality and Station Availability.
+  Station Quality also has `SummaryStatusNote` under its chart: the day and source of the QC
+  results, or a red note when there are none (then every station shows "Mati" for lack of data).
 - All HTTP goes through `utilities/AxiosServer.tsx` (`withCredentials`; a 401 logs out and
   redirects to `/login`). Use full `/api/...` paths.
 - Base URL is empty in dev (Vite proxies `/api` to `localhost:5000`) and `VITE_SERVER_BASE_URL`

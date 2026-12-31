@@ -24,6 +24,7 @@ import { downloadCsv } from "../utilities/download";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
 import { DROPDOWN_OPTIONS } from "../config/dropdownOptions";
 import { DataSourceBadge } from "../components/DataSourceBadge";
+import { SummaryStatusNote } from "../components/station-quality/SummaryStatusNote";
 import { readDataSource, isBackup, type DataSource } from "../utilities/dataSource";
 
 ChartJS.register(ArcElement, Tooltip, Legend);
@@ -36,6 +37,7 @@ const StationQuality = () => {
   const [qcSummaryData, setQcSummaryData] = useState<QCSummary[]>([]);
   // Fresh, cache or backup (the upstream API is off or has no data for the date yet).
   const [summarySource, setSummarySource] = useState<DataSource | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [siteQualityMap, setSiteQualityMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [filters, setFilters] = useState<FilterValues>(DEFAULT_FILTERS);
@@ -69,10 +71,12 @@ const StationQuality = () => {
       const response = await axiosServer.get(`/api/qc/summary/${dateStr}`);
       setQcSummaryData(response.data || []);
       setSummarySource(readDataSource(response.headers));
+      setSummaryFailed(false);
     } catch (error) {
       console.error("Error fetching QC summary data:", error);
       setQcSummaryData([]);
       setSummarySource(null);
+      setSummaryFailed(true);
     } finally {
       setSummaryLoading(false);
     }
@@ -350,15 +354,9 @@ const StationQuality = () => {
                     />
                     {!summaryLoading && <DataSourceBadge source={summarySource} />}
                   </div>
-                  {!summaryLoading && isBackup(summarySource) && summarySource.dataDate &&
-                    summarySource.dataDate !== selectedDate && (
-                      <p className="-mt-1 mb-1 text-[11px] font-semibold text-amber-700">
-                        Data: {dayjs(summarySource.dataDate).format("DD MMM YYYY")}
-                      </p>
-                    )}
                 </div>
 
-                <div className="w-full h-[320px] max-w-xs flex items-center justify-center">
+                <div className="w-full h-67.5 max-w-xs flex items-center justify-center">
                   {summaryLoading ? (
                     <div className="flex flex-col items-center justify-center text-xs text-gray-500 py-8">
                       <span className="animate-pulse">Memuat ringkasan kualitas...</span>
@@ -366,6 +364,18 @@ const StationQuality = () => {
                   ) : (
                     /* Synchronized with active filters, table, and map data */
                     <QualityDonutChart data={filteredData} />
+                  )}
+                </div>
+
+                {/* Which day the results are for and where they came from, or that there are none */}
+                <div className="w-full max-w-xs min-h-13">
+                  {!summaryLoading && (
+                    <SummaryStatusNote
+                      date={selectedDate}
+                      source={summarySource}
+                      failed={summaryFailed}
+                      count={qcSummaryData.length}
+                    />
                   )}
                 </div>
               </div>

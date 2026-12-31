@@ -24,7 +24,8 @@
     "db:setup": "npm run migrate && npm run seed",
     "db:check": "node scripts/db.js check",
     "admin:create": "node scripts/create-admin.js",
-    "role:permissions": "node scripts/role-permissions.js"
+    "role:permissions": "node scripts/role-permissions.js",
+    "backup:warmup": "node scripts/backupWarmup.js"
   },
   "keywords": [],
   "author": "",
