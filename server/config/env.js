@@ -65,6 +65,11 @@ export const UPSTREAM_BACKUP = {
   dir: env.UPSTREAM_BACKUP_DIR || 'storage/upstream-backup',
   // After the upstream API fails (no answer, or 5xx), backups are served without asking it for this long.
   retrySeconds: Number(env.UPSTREAM_BACKUP_RETRY_SECONDS) || 120,
+  // Daily times (HH:MM in timeZone, comma separated) at which the scheduler fetches what the pages
+  // ask for at night, so a fresh copy exists even if nobody opened them. Empty or `off`: never.
+  warmupAt: env.UPSTREAM_BACKUP_WARMUP_AT === undefined ? '22:30' : env.UPSTREAM_BACKUP_WARMUP_AT.trim(),
+  // Site detail requests the warm-up sends at once (one per station, several hundred in all).
+  warmupConcurrency: Math.max(1, Number(env.UPSTREAM_BACKUP_WARMUP_CONCURRENCY) || 4),
 };
 
 // How long a history refresh may take in history_app: one metadata download and a plot per channel.

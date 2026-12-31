@@ -212,6 +212,82 @@ describe('upstream backup', () => {
     assert.equal(await getBackup('qc-site', '../../evil'), null);
   });
 
+  const allFail = () => {
+    app.upstream.override = (req, u) => (u.pathname.startsWith('/api/') ? [500, { error: 'down' }] : undefined);
+  };
+
+  test('QC detail falls back only to its own station and day', async () => {
+    const live = await app.staff.get(`/api/qc/data/detail/AAI/${DAY}`);
+    assert.equal(source(live).source, 'live');
+    allFail();
+    const res = await app.staff.get(`/api/qc/data/detail/AAI/${DAY}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, live.body);
+    assert.deepEqual(source(res), { source: 'backup', reason: 'upstream_down', dataDate: DAY, requestedDate: DAY });
+    // Another day or station never stands in, even during the window.
+    now = NIGHT;
+    assert.equal((await app.staff.get('/api/qc/data/detail/AAI/2026-12-31')).status, 500);
+    assert.equal((await app.staff.get(`/api/qc/data/detail/ABJI/${DAY}`)).status, 500);
+  });
+
+  test('the 7-day endpoints are built from the backup of each day', async () => {
+    const summary7 = await app.staff.get('/api/qc/summary/7days/AAI');
+    const detail7 = await app.staff.get('/api/qc/data/detail/7days/AAI');
+    assert.equal(source(summary7).source, 'live');
+    assert.equal(summary7.body.length, 7);
+    assert.equal(detail7.body.length, 7);
+
+    now = NIGHT; // the window: no upstream request, each day from its own copy
+    app.upstream.requests.length = 0;
+    const nightSummary = await app.staff.get('/api/qc/summary/7days/AAI');
+    const nightDetail = await app.staff.get('/api/qc/data/detail/7days/AAI');
+    assert.equal(app.upstream.requests.length, 0);
+    assert.deepEqual(nightSummary.body.map((d) => d.status), summary7.body.map((d) => d.status));
+    assert.deepEqual(nightDetail.body, detail7.body);
+    assert.equal(source(nightSummary).source, 'backup');
+    assert.equal(source(nightDetail).reason, 'window');
+  });
+
+  test('warm-up: keeps what the pages ask for at night', async () => {
+    const { warmUpBackups } = await import('../../services/backupWarmup.js');
+    const report = await warmUpBackups({ concurrency: 2 });
+    assert.deepEqual(report.failed, []);
+    for (const label of ['qc-summary 2026-12-30', 'qc-summary 2026-12-31', 'availability-day 2026-12-30',
+      'availability-range 2026-11-01:2026-12-31', 'availability-range 2026-12-01:2027-01-31', 'qc-site AAI']) {
+      assert.ok(report.saved.includes(label), label);
+    }
+
+    // 00:30 on 1 January in Jakarta: the window, nobody opened anything, the copies are there.
+    now = Date.parse('2026-12-31T17:30:00Z');
+    app.upstream.requests.length = 0;
+    const night = await summary('2026-12-31');
+    assert.deepEqual(source(night), { source: 'backup', reason: 'window', dataDate: '2026-12-31', requestedDate: '2026-12-31' });
+    const range = await app.staff.get('/api/availability?start_date=2026-12-01&end_date=2027-01-31');
+    assert.equal(range.body.data_source.source, 'backup');
+    assert.equal(source(await app.staff.get('/api/qc/site/detail/AAI')).source, 'backup');
+    assert.equal(app.upstream.requests.length, 0);
+  });
+
+  test('warm-up: a failing upstream is reported, not thrown, and stops early', async () => {
+    const { warmUpBackups } = await import('../../services/backupWarmup.js');
+    allFail();
+    const report = await warmUpBackups({ concurrency: 1 });
+    assert.equal(report.saved.length, 0);
+    assert.match(report.failed.at(-1), /^stopped: the QC API is not answering/);
+    assert.equal(app.upstream.requests.length, 1); // one request, not one per station
+    configureBackup({ enabled: false });
+    assert.equal(await warmUpBackups(), null);
+  });
+
+  test('warm-up times and the default availability range', async () => {
+    const { warmupSchedules, defaultAvailabilityRange } = await import('../../services/backupWarmup.js');
+    assert.deepEqual(warmupSchedules('22:30, 08:05'), ['30 22 * * *', '5 8 * * *']);
+    assert.deepEqual(warmupSchedules('off'), []);
+    assert.deepEqual(warmupSchedules('25:00,x'), []);
+    assert.deepEqual(defaultAvailabilityRange('2027-01-15'), { start_date: '2026-12-01', end_date: '2027-01-31' });
+    assert.deepEqual(defaultAvailabilityRange('2028-03-01'), { start_date: '2028-02-01', end_date: '2028-03-31' });
+  });
+
   test('site detail falls back to its backup', async () => {
     const live = await app.staff.get('/api/qc/site/detail/AAI');
     app.upstream.override = (req, u) => (u.pathname.startsWith('/api/qc/site/detail/') ? [500, { error: 'down' }] : undefined);

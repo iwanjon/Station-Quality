@@ -83,15 +83,20 @@ export async function readQCSummary(date, customTtl) {
     }
   }
 
-  const data = await fetchBody(`QC summary ${date}`, async () => {
+  return { data: await refreshQCSummary(date, customTtl), cached: false };
+}
+
+/** The QC summary of `date` straight from the upstream API, stored in the cache. */
+export async function refreshQCSummary(date, customTtl) {
+  const client = getRedisClient();
+  return fetchBody(`QC summary ${date}`, async () => {
     const response = await apiGetJson(`/qc/data/summary/${toPath(date)}`);
     if (client) {
       const ttl = customTtl ? parseInt(customTtl) : DEFAULT_CACHE_TTL;
-      await client.setEx(cacheKey, ttl, JSON.stringify(response.data));
+      await client.setEx(`qc:summary:${date}`, ttl, JSON.stringify(response.data));
     }
     return response;
   });
-  return { data, cached: false };
 }
 
 // --- SLMON last status ---

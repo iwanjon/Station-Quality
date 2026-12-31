@@ -260,6 +260,9 @@ const backupAnswer = (entry, reason, requestedDate) => answer(entry.body, {
 const findBackup = async (kind, id, date) =>
   (await getBackup(kind, id)) ?? (date ? latestBackup(kind, date) : null);
 
+/** The local date (in the configured time zone) `days` from now, as YYYY-MM-DD. */
+export const localDate = (days = 0) => addDays(localParts(clock()).date, days);
+
 const isRecent = (date) => date >= addDays(localParts(clock()).date, -(settings.lookbackDays + 1));
 
 /**
@@ -272,17 +275,21 @@ const isRecent = (date) => date >= addDays(localParts(clock()).date, -(settings.
  * @param {(date: string) => Promise<{ data, cached: boolean }>} [options.loadDate]
  *   loads another day of a dated kind, used to look back for the latest day the upstream has
  * @param {(data) => boolean} [options.hasData]  whether an answer is worth showing and keeping
+ * @param {boolean} [options.exact]  only a backup of exactly `id` may stand in (no other day, no
+ *   lookback); `date` then only dates the copy. For answers about one chosen day, such as one
+ *   day of a 7-day series or the QC detail of the day a user picked.
  * @returns {Promise<{ data, info }>}
  */
-export async function withBackup({ kind, id, date, load, loadDate, hasData = (data) => data != null }) {
+export async function withBackup({ kind, id, date, load, loadDate, hasData = (data) => data != null, exact = false }) {
   if (!settings.enabled) {
     const { data, cached } = await load();
     return answer(data, { source: cached ? 'cache' : 'live' });
   }
 
+  const fallbackDate = exact ? null : date; // the day whose earlier copies may stand in
   const offline = inWindow() ? 'window' : upstreamDown() ? 'upstream_down' : null;
   if (offline) {
-    const entry = await findBackup(kind, id, date);
+    const entry = await findBackup(kind, id, fallbackDate);
     if (entry) return backupAnswer(entry, offline, date);
   }
 
@@ -309,7 +316,7 @@ export async function withBackup({ kind, id, date, load, loadDate, hasData = (da
   }
 
   // The upstream works but has nothing for this day yet: show the latest day it does have.
-  if (failure === 'no_data' && date && loadDate && settings.lookbackDays > 0 && isRecent(date)) {
+  if (failure === 'no_data' && fallbackDate && loadDate && settings.lookbackDays > 0 && isRecent(date)) {
     for (let back = 1; back <= settings.lookbackDays; back++) {
       const day = addDays(date, -back);
       const stored = await getBackup(kind, day);
@@ -331,7 +338,7 @@ export async function withBackup({ kind, id, date, load, loadDate, hasData = (da
     }
   }
 
-  const entry = await findBackup(kind, id, date);
+  const entry = await findBackup(kind, id, fallbackDate);
   if (entry) return backupAnswer(entry, failure, date);
   if (error) throw error;
   if (result) return answer(result.data, { source: result.cached ? 'cache' : 'live' });
@@ -339,6 +346,14 @@ export async function withBackup({ kind, id, date, load, loadDate, hasData = (da
   const { data, cached } = await load();
   return answer(data, { source: cached ? 'cache' : 'live' });
 }
+
+/**
+ * One `info` for an answer built from several (a 7-day series): the first backup if any part is
+ * one, else cache when every part is, else live.
+ */
+export const combineSources = (infos) =>
+  infos.find((info) => info.source === 'backup')
+  ?? (infos.length > 0 && infos.every((info) => info.source === 'cache') ? { source: 'cache' } : { source: 'live' });
 
 /** Puts `info` in `X-Data-*` response headers (the bodies of some endpoints are bare arrays). */
 export const setSourceHeaders = (res, info) => {

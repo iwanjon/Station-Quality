@@ -1,8 +1,8 @@
 // Daily quality control data from the upstream API.
 import dayjs from 'dayjs';
-import { cached, cachedEntry } from '../utils/cacheHelper.js';
-import { fetchQCDetail, fetchQCSummary, readQCSummary, fetchQCSiteDetail } from '../services/externalApi.js';
-import { withBackup, setSourceHeaders } from '../services/upstreamBackup.js';
+import { cachedEntry } from '../utils/cacheHelper.js';
+import { fetchQCDetail, readQCSummary, fetchQCSiteDetail } from '../services/externalApi.js';
+import { withBackup, setSourceHeaders, combineSources } from '../services/upstreamBackup.js';
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -12,10 +12,30 @@ const RESULT_LABELS = new Map([['Baik', 'Good'], ['Cukup Baik', 'Fair'], ['Buruk
 const daysAgo = (days) => dayjs().subtract(days, 'day');
 const apiDate = (days) => daysAgo(days).format('YYYY-MM-DD');
 
-const cachedDetail = (stationId, date) =>
-  cached(`qc:${stationId}:${date}`, HOUR, () => fetchQCDetail(stationId, date));
-
 const nonEmpty = (data) => Array.isArray(data) && data.length > 0;
+
+/**
+ * Channel metrics of one station and day, or the backup of exactly that station and day (never
+ * another day: the user chose this one). An upstream 404 with no backup is rethrown.
+ */
+const detailWithBackup = (stationId, date) => withBackup({
+  kind: 'qc-detail',
+  id: `${stationId}:${date}`,
+  date,
+  exact: true,
+  load: () => cachedEntry(`qc:${stationId}:${date}`, HOUR, () => fetchQCDetail(stationId, date)),
+  hasData: nonEmpty,
+});
+
+/** One day of the QC summary for a 7-day series: that day or its own backup only. */
+const summaryDayWithBackup = (date) => withBackup({
+  kind: 'qc-summary',
+  id: date,
+  date,
+  exact: true,
+  load: () => readQCSummary(date),
+  hasData: nonEmpty,
+});
 
 /** The QC summary of `date`, or a backup (services/upstreamBackup.js). */
 const summaryWithBackup = (date, ttl) => withBackup({
@@ -62,19 +82,20 @@ export const getSiteDetail = async (req, res) => {
 export const getSevenDaySummary = async (req, res) => {
   const { stationCode } = req.params;
   try {
-    const results = await cached(`qc-summary-7days:${stationCode}`, HOUR, async () => {
-      const summaries = await Promise.allSettled(LOOKBACK_DAYS.map((days) => fetchQCSummary(apiDate(days))));
-      return summaries
-        .map((summary, index) => {
-          // `value` is undefined for a failed day, which therefore reads as No Data.
-          const entry = summary.value ? summary.value.find((s) => s.code === stationCode) : undefined;
-          return {
-            date: daysAgo(LOOKBACK_DAYS[index]).format('DD-MMM'),
-            status: RESULT_LABELS.get(entry?.result) ?? 'No Data',
-          };
-        })
-        .reverse();
-    });
+    // Each day is cached and backed up on its own (shared with the summary endpoints), so no
+    // series made of backups outlives the upstream's return.
+    const days = await Promise.allSettled(LOOKBACK_DAYS.map((days) => summaryDayWithBackup(apiDate(days))));
+    const results = days
+      .map((day, index) => {
+        // `value` is undefined for a failed day, which therefore reads as No Data.
+        const entry = day.value?.data?.find?.((s) => s.code === stationCode);
+        return {
+          date: daysAgo(LOOKBACK_DAYS[index]).format('DD-MMM'),
+          status: RESULT_LABELS.get(entry?.result) ?? 'No Data',
+        };
+      })
+      .reverse();
+    setSourceHeaders(res, combineSources(days.filter((day) => day.value).map((day) => day.value.info)));
     res.json(results);
   } catch (err) {
     console.error(`Error in /summary/7days/${stationCode}:`, err);
@@ -87,10 +108,12 @@ export const getSevenDayDetail = async (req, res) => {
   const { stationId } = req.params;
   try {
     const results = [];
+    const infos = [];
     for (const days of LOOKBACK_DAYS) {
       const date = apiDate(days);
       try {
-        const data = await cachedDetail(stationId, date);
+        const { data, info } = await detailWithBackup(stationId, date);
+        infos.push(info);
         if (data && data.length > 0) {
           results.push(...data.map((item) => ({ date, ...item })));
         }
@@ -100,6 +123,7 @@ export const getSevenDayDetail = async (req, res) => {
       }
     }
     results.sort((a, b) => new Date(a.date) - new Date(b.date));
+    setSourceHeaders(res, combineSources(infos));
     res.json(results);
   } catch (err) {
     console.error('Error in /data/detail/7days:', err);
@@ -110,7 +134,9 @@ export const getSevenDayDetail = async (req, res) => {
 export const getDetail = async (req, res) => {
   const { stationId, date } = req.params;
   try {
-    res.json(await cachedDetail(stationId, date));
+    const { data, info } = await detailWithBackup(stationId, date);
+    setSourceHeaders(res, info);
+    res.json(data);
   } catch (err) {
     console.error('Error in /data/detail:', err);
     res.status(500).json({ error: 'Failed to fetch QC detail' });
