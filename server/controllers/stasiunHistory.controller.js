@@ -126,6 +126,55 @@ export const updateStationHistoryById = async (req, res) => {
   }
 };
 
+// Metadata downloads: history_app sends the SC3ML file from INV_URL as it is, or converts it to StationXML.
+const METADATA_FORMATS = { sc3ml: 'sc3ml.xml', stationxml: 'station.xml' };
+
+/** history_app's `detail` from an error body that arrived as bytes. */
+const withJsonBody = (error) => {
+  const data = error.response?.data;
+  if (Buffer.isBuffer(data) || data instanceof ArrayBuffer) {
+    try {
+      error.response.data = JSON.parse(Buffer.from(data).toString('utf8'));
+    } catch {
+      error.response.data = undefined;
+    }
+  }
+  return error;
+};
+
+/** GET /metadata/:code/:format — the station's metadata file as a download. */
+export const downloadStationMetadata = async (req, res) => {
+  try {
+    const { code, format } = req.params;
+    const suffix = Object.hasOwn(METADATA_FORMATS, format) ? METADATA_FORMATS[format] : null;
+    if (!suffix) return sendFailure(res, 400, 'Format must be sc3ml or stationxml');
+
+    const station = await Stasiun.findOne({ attributes: ['kode_stasiun', 'net'], where: { kode_stasiun: code }, raw: true });
+    if (!station) return sendFailure(res, 404, 'Station not found');
+
+    const url = ensureTrailingSlash(process.env.HISTORY_APP) + 'stasiun_metadata/'
+      + [station.kode_stasiun.trim(), format].map(encodeURIComponent).join('/');
+    let response;
+    try {
+      response = await axios.get(url, { timeout: HISTORY_APP_TIMEOUT_MS, responseType: 'arraybuffer' });
+    } catch (error) {
+      if (error.response?.status === 400) {
+        return sendFailure(res, 404, 'The metadata server has no file for this station');
+      }
+      return historyAppFailure(res, withJsonBody(error));
+    }
+
+    const name = [station.net || 'IA', station.kode_stasiun]
+      .map((part) => String(part).replace(/[^A-Za-z0-9]/g, '')).join('.');
+    // inline: the browser shows the XML; "Save page" keeps this name. `name` holds letters, digits and dots only.
+    res.set('Content-Disposition', `inline; filename="${name}.${suffix}"`);
+    res.type('application/xml');
+    res.send(Buffer.from(response.data));
+  } catch (error) {
+    handleError(res, error, 'Failed to download the station metadata');
+  }
+};
+
 /** Returns the public URL of the response plot belonging to a history row. */
 export const getResponseImageHistoryById = async (req, res) => {
   try {

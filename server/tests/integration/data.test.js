@@ -112,6 +112,39 @@ describe('station data', () => {
       }
     });
 
+    test('metadata downloads come from history_app as files', async () => {
+      const sc3ml = await app.staff.get('/api/station-history/metadata/AAI/sc3ml');
+      assert.equal(sc3ml.status, 200);
+      assert.match(sc3ml.headers.get('content-type'), /^application\/xml/);
+      assert.match(sc3ml.headers.get('content-disposition'), /^inline; filename="IA\.AAI\.sc3ml\.xml"$/);
+      assert.equal(sc3ml.buffer.toString(), '<seiscomp>/stasiun_metadata/AAI/sc3ml</seiscomp>');
+      const xml = await app.staff.get('/api/station-history/metadata/AAI/stationxml');
+      assert.match(xml.headers.get('content-disposition'), /^inline; filename="IA\.AAI\.station\.xml"$/);
+      assert.deepEqual(app.upstream.requests.map((r) => `${r.method} ${r.url}`),
+        ['GET /stasiun_metadata/AAI/sc3ml', 'GET /stasiun_metadata/AAI/stationxml']);
+
+      assert.equal((await app.staff.get('/api/station-history/metadata/AAI/pdf')).status, 400);
+      assert.equal((await app.staff.get('/api/station-history/metadata/NOPE/sc3ml')).status, 404);
+      assert.equal((await app.staff.get('/api/station-history/metadata/A..B/sc3ml')).status, 400);
+      assert.equal(app.upstream.requests.length, 2); // none of those reached history_app
+    });
+
+    test('metadata download failures', async () => {
+      const get = () => app.staff.get('/api/station-history/metadata/AAI/sc3ml');
+      try {
+        app.upstream.override = () => [400, { detail: 'stasiun inventory not found.' }];
+        assert.equal((await get()).status, 404);
+        app.upstream.override = () => [502, { detail: 'the metadata service does not provide SC3ML' }];
+        const failed = await get();
+        assert.equal(failed.status, 502);
+        assert.equal(failed.body.message, 'history_app: the metadata service does not provide SC3ML');
+        app.upstream.override = () => 'hang';
+        assert.equal((await get()).status, 504);
+      } finally {
+        app.upstream.override = null;
+      }
+    });
+
     test('a failing history_app is reported', async () => {
       app.upstream.override = () => [500, { error: 'x' }];
       const res = await app.editor.put(`/api/station-history/station/${aai.stasiun_id}`);

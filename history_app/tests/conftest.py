@@ -80,6 +80,7 @@ class FakeMetadata:
         self.down = False      # connection fails
         self.unknown = False   # unknown station: redirect to the dashboard, as the BMKG server does
         self.html = False      # answers 200 with an HTML page
+        self.file = None       # bytes sent as they are (for example an SC3ML file) instead of StationXML
         self.latitude, self.longitude, self.elevation = -1.5, 120.25, 10.0
         self.requests = []     # (url, timeout, allow_redirects)
 
@@ -104,6 +105,8 @@ class FakeMetadata:
             raise requests.ConnectionError("connection refused")
         if self.unknown:
             return FakeResponse(302, b"", headers={"location": "http://inventory.test/dashboard/"})
+        if self.file is not None:
+            return FakeResponse(200, self.file)
         if self.html:
             return FakeResponse(200, b"<!doctype html><html><body>dashboard</body></html>")
         network, station = url.rsplit("/", 1)[1].removesuffix(".xml").split(".")[-2:]

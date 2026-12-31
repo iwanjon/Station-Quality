@@ -32,6 +32,7 @@ export async function startUpstream() {
     const path = url.pathname;
     if (path === '/slmon') return [200, SLMON_FEED];
     if (path.startsWith('/history/')) return [204];
+    if (path.startsWith('/stasiun_metadata/')) return [200, Buffer.from(`<seiscomp>${path}</seiscomp>`), 'application/xml'];
     if (path === '/api/qc/data/availability/') {
       const date = url.searchParams.get('start_date');
       return [200, {
