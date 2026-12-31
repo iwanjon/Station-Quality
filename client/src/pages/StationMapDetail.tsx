@@ -31,6 +31,26 @@ import { OsmTileLayer } from "../components/map/OsmTileLayer";
 import { getPhotoArray, getPhotoUrl } from "../utilities/photos";
 import { usePermission } from "../hooks/usePermission";
 
+type MetadataFormat = "sc3ml" | "stationxml";
+const METADATA_LABEL: Record<MetadataFormat, string> = { sc3ml: "SC3ML", stationxml: "FDSNXML" };
+
+/** The server's message from a failed blob request (its JSON body arrives as a Blob). */
+const metadataErrorMessage = async (err: unknown, format: MetadataFormat): Promise<string> => {
+  const fallback = `${METADATA_LABEL[format]} download failed.`;
+  const response = (err as { response?: { status?: number; data?: unknown } })?.response;
+  if (!response) return `${fallback} The server did not answer.`;
+  if (response.status === 404) return "The metadata server has no file for this station.";
+  if (response.status === 504) return `${fallback} The metadata service took too long.`;
+  try {
+    const text = response.data instanceof Blob ? await response.data.text() : "";
+    const message = (JSON.parse(text) as { message?: string }).message;
+    if (message) return `${fallback} ${message}`;
+  } catch {
+    // not JSON
+  }
+  return fallback;
+};
+
 // Define StationData interface
 interface StationData {
   [key: string]: string | number | null | undefined;
@@ -168,6 +188,8 @@ const StationMapDetail = () => {
   const [deleteConfirmationDocument, setDeleteConfirmationDocument] =
     useState<DocumentItem | null>(null);
   const [deletingDocumentId, setDeletingDocumentId] = useState<number | null>(null);
+  const [metadataDownloading, setMetadataDownloading] = useState<MetadataFormat | null>(null);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
 
   // Editing controls are shown only to roles the server would let through
   const canEditStation = usePermission("station:update");
@@ -567,6 +589,36 @@ const StationMapDetail = () => {
     }
   };
 
+  // SC3ML is the station's metadata file as the BMKG server sends it; FDSN StationXML is converted
+  // from it by history_app (a few seconds).
+  // Opens the file in a new tab. The tab is opened at the click, before the request: a tab opened
+  // after waiting for the answer would be stopped by the pop-up blocker.
+  const handleMetadataOpen = async (format: MetadataFormat) => {
+    if (!stationCode || metadataDownloading) return;
+    setMetadataDownloading(format);
+    setMetadataError(null);
+    const tab = window.open("", "_blank");
+    if (tab) {
+      tab.document.title = `${METADATA_LABEL[format]} ${stationCode}`;
+      tab.document.body.textContent = `Loading the ${METADATA_LABEL[format]} metadata of ${stationCode}...`;
+    }
+    try {
+      const response = await axiosServer.get(
+        `/api/station-history/metadata/${encodeURIComponent(stationCode)}/${format}`,
+        { responseType: "blob", timeout: 180000 }
+      );
+      const blobUrl = URL.createObjectURL(new Blob([response.data as Blob], { type: "application/xml" }));
+      if (tab && !tab.closed) tab.location.href = blobUrl;
+      else window.open(blobUrl, "_blank");
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000); // the tab keeps what it has loaded
+    } catch (err) {
+      tab?.close();
+      setMetadataError(await metadataErrorMessage(err, format));
+    } finally {
+      setMetadataDownloading(null);
+    }
+  };
+
   const handleDeleteDocument = (document: DocumentItem) => {
     setDocumentActionMenuId(null);
     setDeleteConfirmationDocument(document);
@@ -963,25 +1015,24 @@ const StationMapDetail = () => {
               </div>
             )}
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                className="px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-                onClick={() => {
-                  alert("SC3ML metadata is not available for this station yet.");
-                }}
-              >
-                SC3ML
-              </button>
-              <button
-                type="button"
-                className="px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-                onClick={() => {
-                  alert("FDSNXML metadata is not available for this station yet.");
-                }}
-              >
-                FDSNXML
-              </button>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {(["sc3ml", "stationxml"] as const).map((format) => (
+                <button
+                  key={format}
+                  type="button"
+                  className="px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-60 disabled:cursor-wait"
+                  disabled={metadataDownloading !== null}
+                  title={`Open the ${METADATA_LABEL[format]} metadata of ${stationCode} in a new tab`}
+                  onClick={() => handleMetadataOpen(format)}
+                >
+                  {metadataDownloading === format ? "Loading..." : METADATA_LABEL[format]}
+                </button>
+              ))}
+              {metadataError && (
+                <span role="alert" className="text-sm text-red-600">
+                  {metadataError}
+                </span>
+              )}
             </div>
           </div>
 

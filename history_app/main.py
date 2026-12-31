@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from models.models import Base
 from databases.database import engine
-from routers import stasiun, stasiun_history
+from routers import stasiun, stasiun_history, stasiun_metadata
 from contextlib import asynccontextmanager
 from configs.logging_config import setup_logging  # Import the setup function
 import logging
@@ -41,3 +41,4 @@ def health_check(request:Request):
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.include_router(stasiun.router)
 app.include_router(stasiun_history.router)
+app.include_router(stasiun_metadata.router)

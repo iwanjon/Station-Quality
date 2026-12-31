@@ -437,7 +437,7 @@ Unfinished or disabled features:
   `/images/webicorder-sample*.png` files it falls back to are not in the repo, so every channel
   shows "not available".
 - Location and shelter editing exist in `StationMapDetail`/`EditStationModal` but no button opens
-  them. The SC3ML and FDSNXML buttons only show an alert.
+  them.
 
 **Colour bands** are defined once; do not repeat the numbers or colours in a page. Availability
 (97+ / 90-97 / 50-89 / under 50, plus "No Data" on the Dashboard) is in `utilities/availability.ts`,
@@ -490,6 +490,14 @@ the BIGINT gain and the 32-bit FLOAT sampling rate. Tests: `history_app/tests/te
 "recent updates" in `server/tests/integration/stations.test.js`.
 
 `GET /api/station-history/:historyId/response` returns `HISTORY_APP_FORWARD` + `response_path`.
+
+**Metadata downloads** (SC3ML and FDSNXML buttons under Equipment Details on `/station-map/:stationCode`):
+client -> `GET /api/station-history/metadata/:code/{sc3ml|stationxml}` (login only) -> FastAPI
+`GET /stasiun_metadata/{code}/{format}` (`routers/stasiun_metadata.py`) -> the station's file from `INV_URL`
+in its own network. `sc3ml` is the file byte for byte; `stationxml` is converted by ObsPy (1-5 s; KAPI is
+about 2.9 MB), or passed on if the source already is StationXML. history_app answers 404 unknown station,
+400 no file (the server turns it into 404), 502 server down, not metadata, or no SC3ML. Nothing is stored.
+Files are named `<net>.<code>.sc3ml.xml` / `.station.xml`.
 
 **What it shares with the other apps** (tested together on 2026-12-03; problems H1-H12 are in
 `docs/next-fixes.md`):

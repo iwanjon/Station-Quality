@@ -343,8 +343,8 @@ def inventory_url(station_code: str, network: str = "IA") -> str:
     return template.format(station_code=station_code, network=network, net=network)
 
 
-def fetch_inventory(url: str):
-    """One metadata file: the inventory, or None when the server has no such station.
+def fetch_metadata_file(url: str):
+    """One metadata file as sent (bytes), or None when the server has no such station.
 
     The server answers an unknown station with a redirect to its dashboard (or 404), so redirects
     are not followed. Retries INV_RETRIES times after a failure; then raises MetadataUnavailable.
@@ -363,11 +363,30 @@ def fetch_inventory(url: str):
                 raise MetadataUnavailable(f"{url}: {e}") from e
             time.sleep(settings.INV_RETRY_DELAY)
             continue
-        try:
-            return read_inventory(io.BytesIO(response.content))
-        except Exception as e:  # an HTML page or a broken file is not worth retrying
-            log.error("%s is not a readable metadata file: %s", url, e)
-            raise MetadataUnavailable(f"{url} did not send a readable metadata file") from e
+        return response.content
+
+
+def parse_inventory(content: bytes, url: str):
+    """The inventory in a metadata file; MetadataUnavailable when it is not one."""
+    try:
+        return read_inventory(io.BytesIO(content))
+    except Exception as e:  # an HTML page or a broken file is not worth retrying
+        log.error("%s is not a readable metadata file: %s", url, e)
+        raise MetadataUnavailable(f"{url} did not send a readable metadata file") from e
+
+
+def fetch_inventory(url: str):
+    """One metadata file: the inventory, or None when the server has no such station."""
+    content = fetch_metadata_file(url)
+    return None if content is None else parse_inventory(content, url)
+
+
+def metadata_format(content: bytes):
+    """"sc3ml" (SeisComP XML), "stationxml" (FDSN StationXML) or None, from the file's root element."""
+    match = re.search(rb"<(?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)[\s>/]",
+                      re.sub(rb"<\?.*?\?>|<!--.*?-->|<!DOCTYPE[^>]*>", b"", content[:4096], flags=re.S))
+    root = match.group(1).lower() if match else b""
+    return {b"seiscomp": "sc3ml", b"fdsnstationxml": "stationxml"}.get(root)
 
 
 def download_inventory_from_api(station_code: str, network: str = "IA"):
