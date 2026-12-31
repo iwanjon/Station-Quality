@@ -230,7 +230,7 @@ in `.env.example`; keep only placeholders in those.
 
 | File | Keys |
 |---|---|
-| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN`, `HISTORY_APP_TIMEOUT_MS` |
+| `server/.env` | `MYSQL_HOST/PORT/USER/PASS/NAME`, optional `DB_LOG`, `TEST_DB_NAME`, `LATENCY_SOURCE_URL`, `TRUST_PROXY`, `LOGIN_MAX_ATTEMPTS`, `DB_MIGRATE`, `DB_SEED`, `REDIS_URL`, `API_BASE_URL`, `API_KEY`, `PORT`, `NODE_ENV`, `JWT_SECRET`, `HISTORY_APP`, `HISTORY_APP_STATION_HISTORY_PATH`, `HISTORY_APP_FORWARD`, `SLMON_URL`, `SIGNAL_UPSTREAM_URL`, `SIGNAL_UPSTREAM_TOKEN`, `HISTORY_APP_TIMEOUT_MS`, `UPSTREAM_BACKUP` (`true`/`false`), `UPSTREAM_BACKUP_WINDOW` (`23:00-08:00`), `UPSTREAM_BACKUP_TZ`, `UPSTREAM_BACKUP_KEEP_DAYS`, `UPSTREAM_BACKUP_LOOKBACK_DAYS`, `UPSTREAM_BACKUP_RETRY_SECONDS`, `UPSTREAM_BACKUP_DIR` |
 | `client/.env` | `VITE_SERVER_BASE_URL`, `VITE_INVENTARIS_ALAT_URL`, `VITE_WAVEFORM_VIEWER_URL`; dev server and build only (read by `vite.config.ts`, no `VITE_` prefix, never sent to the browser): `DEV_API_PROXY_TARGET`, `DEV_SERVER_PORT`, `DEV_SERVER_HOST`, `DEV_WATCH_POLLING`, `DEV_WATCH_INTERVAL`, `STATION_SIDEBAR_PATH` |
 | `history_app/.env` | `SQLALCHEMY_DATABASE_URL`, `INV_URL`, `LOG_FILE_PATH`, optional `INV_TIMEOUT`, `INV_RETRIES`, `INV_RETRY_DELAY`, plus the filler script URLs and the script settings `CRON_REQUEST_TIMEOUT` (300 s), `CRON_STATION_STATUSES` (`aktif`; `all` for every station) |
 | `privat_dashboard/adminpanel/.env` | `DEBUG`, `SECRET_KEY`, `DATABASE_URL`, `ALLOWED_HOSTS` |
@@ -314,6 +314,22 @@ is an administrator. Per-UPT station filtering does not exist.
 top of the service cache under different key names. TTLs: availability 30min, QC and
 latency 1h, site detail 24h. Station edits do not invalidate keys.
 
+**Upstream backup** (`services/upstreamBackup.js`, settings `UPSTREAM_BACKUP` in `config/env.js`,
+on locally since 2026-12-31). QC summary, all-station and per-station availability and site detail
+keep every good upstream answer for `KEEP_DAYS` in Redis (`backup:<kind>:<id>`, fast) and as a
+file in `server/storage/upstream-backup/<kind>/` (`UPSTREAM_BACKUP_DIR`, git-ignored; survives
+restarts; older files deleted on the next save, at most hourly). Nothing is kept in process
+memory. A month range is about 2.7 MB per file. A copy is served
+during `UPSTREAM_BACKUP_WINDOW` (the upstream API is off nightly, about 23:00-08:00 Jakarta) without
+asking upstream, after an upstream failure (then upstream is left alone for `RETRY_SECONDS`), and
+when upstream has no data for the day: for a recent date the earlier days are tried upstream
+first (on 2026-12-31 upstream data ended at 2026-12-27). One-day requests fall back to the latest
+day kept; month ranges only to a copy of the same range. Answers say which copy they are in
+`X-Data-Source` (`live`/`cache`/`backup`), `X-Data-Reason`, `X-Data-Date`, `X-Data-Requested-Date`,
+`X-Data-Saved-At`, `X-Data-Window` (exposed through CORS), and availability bodies also in
+`data_source`. Tests pin `UPSTREAM_BACKUP=false`; `tests/integration/backup.test.js` covers it.
+QC detail, PSD/signal images and the 7-day endpoints have no backup.
+
 The SLMON last status does not use Redis: `services/externalApi.js` keeps the last good copy in the
 process. It is reused for 30s, and simultaneous visitors share one upstream request. When SLMON
 fails, the old copy is served with status 200, `stale: true` and `age_seconds`; it is a 500 only if
@@ -375,6 +391,9 @@ shows as a plain text box. Station Availability defaults to last month through t
   path for the type check only, because tsc cannot read `.env`. Menu items:
   `packages/station-sidebar/src/menu.js`; look: its `station-sidebar.css`. `components/sidebar.tsx`
   only supplies routing, the open state and Logout. `vite.config.ts` dedupes React for it.
+- Where QC and availability data came from: `readDataSource(response.headers)`
+  (`utilities/dataSource.ts`) and `DataSourceBadge` (Fresh / Cache / Backup; with `detail` a backup
+  explains itself in an amber note). Used on Dashboard, Station Quality and Station Availability.
 - All HTTP goes through `utilities/AxiosServer.tsx` (`withCredentials`; a 401 logs out and
   redirects to `/login`). Use full `/api/...` paths.
 - Base URL is empty in dev (Vite proxies `/api` to `localhost:5000`) and `VITE_SERVER_BASE_URL`

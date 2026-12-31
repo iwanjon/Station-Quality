@@ -3,17 +3,22 @@ import dayjs from "dayjs";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { Link } from "react-router-dom";
 import { InfoCard } from "./InfoCard";
+import { DataSourceBadge } from "../DataSourceBadge";
+import type { DataSource } from "../../utilities/dataSource";
 import { QUALITY_CATEGORIES } from "./qualityCategory";
 
 export const QualityCard = memo(({
   qualityPieData,
   selectedDate,
+  dataSource,
   isHistoricalLoading,
   selected,
   onSelect,
 }: {
   qualityPieData: { name: string; value: number }[];
   selectedDate: Date;
+  /** Fresh, cache or backup; a backup can describe an earlier day than `selectedDate`. */
+  dataSource?: DataSource | null;
   isHistoricalLoading: boolean;
   /** Category the table is filtered by, if any. */
   selected?: string | null;
@@ -101,10 +106,11 @@ export const QualityCard = memo(({
 
         {/* Date and Details */}
         <div className="mt-auto flex items-center justify-between gap-2 border-t border-gray-100 pt-2">
-          <span className="text-[11px] text-gray-500">
+          <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500">
             {isHistoricalLoading
               ? "Loading quality..."
-              : `Data for ${dayjs(selectedDate).format("DD MMM YYYY")}`}
+              : `Data for ${dayjs(dataSource?.dataDate ?? selectedDate).format("DD MMM YYYY")}`}
+            {!isHistoricalLoading && <DataSourceBadge source={dataSource} className="text-[10px]" />}
           </span>
 
           <Link

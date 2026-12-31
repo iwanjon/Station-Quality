@@ -54,6 +54,8 @@ import { getColumnVisibilityOptions } from "../utilities/columnVisibility";
 import { downloadCsv } from "../utilities/download";
 import { toCsv } from "../utilities/csv";
 import { OsmTileLayer } from "../components/map/OsmTileLayer";
+import { DataSourceBadge } from "../components/DataSourceBadge";
+import { readDataSource, isBackup, type DataSource } from "../utilities/dataSource";
 
 const SENSOR_ORDER = Object.keys(SENSOR_CHANNELS) as SensorGroup[];
 
@@ -99,6 +101,9 @@ const Dashboard = () => {
   );
 
   const [isHistoricalLoading, setIsHistoricalLoading] = useState(true);
+  // Fresh, cache or backup (the upstream API is off or has no data yet), with the day it describes.
+  const [qualitySource, setQualitySource] = useState<DataSource | null>(null);
+  const [availabilitySource, setAvailabilitySource] = useState<DataSource | null>(null);
   const [, setHistoricalError] = useState<string | null>(null);
   const [, setHistoricalDataAvailable] = useState(true);
 
@@ -361,6 +366,10 @@ const Dashboard = () => {
       }
 
       setHistoricalQCData(qcData);
+      setQualitySource(readDataSource(qcResponse.headers));
+      setAvailabilitySource(
+        availabilityResponse.data?.data_source ?? readDataSource(availabilityResponse.headers)
+      );
 
       setCombinedData(
         qcData.map((station) => ({
@@ -401,6 +410,8 @@ const Dashboard = () => {
       );
 
       setHistoricalQCData([]);
+      setQualitySource(null);
+      setAvailabilitySource(null);
       setCombinedData([]);
       setAvailabilityData({});
       setHistoricalDataAvailable(false);
@@ -864,10 +875,25 @@ const Dashboard = () => {
         <div className="min-w-0">
 
           {/* AVAILABILITY AND QUALITY */}
+          {!isHistoricalLoading && (isBackup(availabilitySource) || isBackup(qualitySource)) && (
+            <div className="mb-3 space-y-1">
+              {isBackup(availabilitySource) && (
+                <DataSourceBadge source={availabilitySource} detail />
+              )}
+              {isBackup(qualitySource) &&
+                // One note when both are the same copy of the same day
+                !(isBackup(availabilitySource) &&
+                  availabilitySource.dataDate === qualitySource.dataDate &&
+                  availabilitySource.reason === qualitySource.reason) && (
+                  <DataSourceBadge source={qualitySource} detail />
+                )}
+            </div>
+          )}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 min-w-0">
             <AvailabilityCard
               availabilityPieData={availabilityPieData}
               selectedDate={selectedDate}
+              dataSource={availabilitySource}
               isHistoricalLoading={isHistoricalLoading}
               selected={availabilityFilter}
               onSelect={toggleFilter(setAvailabilityFilter)}
@@ -876,6 +902,7 @@ const Dashboard = () => {
             <QualityCard
               qualityPieData={qualityPieData}
               selectedDate={selectedDate}
+              dataSource={qualitySource}
               isHistoricalLoading={isHistoricalLoading}
               selected={qualityFilter}
               onSelect={toggleFilter(setQualityFilter)}
